@@ -165,6 +165,8 @@ export function PortDashboard({
     [tagNowMs, setTagNowMs] = useState<number>(() => Date.now()),
     [showOfflineTags, setShowOfflineTags] = useState(true),
     [editingTagId, setEditingTagId] = useState<string | null>(null),
+    [pickingCoords, setPickingCoords] = useState(false),
+    [pickedCoords, setPickedCoords] = useState<[number, number] | null>(null),
     [activeTrailId, setActiveTrailId] = useState<string | null>(null),
     [trailRange, setTrailRange] = useState<TrailRange>("7d"),
     [playbackIndex, setPlaybackIndex] = useState<number | null>(null),
@@ -353,6 +355,7 @@ export function PortDashboard({
         setSearchOpen(false);
         setLayersOpen(false);
         setSelection(null);
+        setPickingCoords(false);
       }
     };
     window.addEventListener("keydown", key);
@@ -401,7 +404,12 @@ export function PortDashboard({
   const openTab = (id: Tab) => {
     setTab(id);
     setPanelOpen(true);
+    setPickingCoords(false);
   };
+  const handleEditDevice = useCallback((deviceId: string | null) => {
+    setEditingTagId(deviceId);
+    setPickingCoords(false);
+  }, []);
   return (
     <main className="app-shell">
       <header className="topbar">
@@ -650,7 +658,13 @@ export function PortDashboard({
                     setShowOfflineTags((prev) => !prev)
                   }
                   editingDeviceId={editingTagId}
-                  onEditDevice={setEditingTagId}
+                  onEditDevice={handleEditDevice}
+                  pickingCoords={pickingCoords}
+                  pickedCoords={pickedCoords}
+                  onRequestPickCoords={() => {
+                    setPickedCoords(null);
+                    setPickingCoords((v) => !v);
+                  }}
                   onMutateTags={() => void tagsSWR.mutate()}
                   onSelect={(tag) => select({ type: "tag", tag })}
                   onFocus={(coords) => {
@@ -954,6 +968,11 @@ export function PortDashboard({
             showOfflineTags={showOfflineTags}
             trail={trail}
             playbackPoint={playbackPoint}
+            pickCoordsMode={pickingCoords}
+            onPickCoords={(coords) => {
+              setPickedCoords(coords);
+              setPickingCoords(false);
+            }}
             command={command}
             onSelect={select}
             onReady={onReady}
@@ -1039,6 +1058,21 @@ export function PortDashboard({
                   "Demonstração: posição das tags deslocada."
                 )}
               </span>
+            </div>
+          )}
+          {pickingCoords && (
+            <div className="tag-pick-banner glass" role="status">
+              <MapPin size={15} />
+              <span>
+                Clique no mapa para definir as coordenadas da tag (Esc cancela)
+              </span>
+              <button
+                type="button"
+                className="tag-action-btn"
+                onClick={() => setPickingCoords(false)}
+              >
+                Cancelar
+              </button>
             </div>
           )}
           <div className="map-title">

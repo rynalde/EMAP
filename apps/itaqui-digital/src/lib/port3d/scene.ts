@@ -44,6 +44,7 @@ import {
   type TagPose,
 } from "./layout";
 import * as M from "./models";
+import { buildAssetModel, type BuiltAssetModel } from "./asset-models";
 import { REFERENCE } from "./reference";
 import { FlatMesh, junctionNodes, nodeKey, smooth, stations } from "./roads";
 import {
@@ -177,8 +178,8 @@ export function createPortScene(
   const camera = new THREE.PerspectiveCamera(
     fovFor(host.clientWidth / host.clientHeight),
     host.clientWidth / host.clientHeight,
-    2,
-    12000,
+    10,
+    9500,
   );
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -361,7 +362,7 @@ export function createPortScene(
       land.map((p) => new THREE.Vector2(p.x, -p.z)),
     );
     const walls = new THREE.ExtrudeGeometry(shape, {
-      depth: GROUND + 6 - 0.05,
+      depth: GROUND + 6 - 0.25,
       bevelEnabled: false,
     })
       .rotateX(-Math.PI / 2)
@@ -387,6 +388,9 @@ export function createPortScene(
     const topMaterial = new THREE.MeshStandardMaterial({
       map: tex.texture,
       roughness: 0.95,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
     });
     landTop = new THREE.Mesh(top, topMaterial);
     landTop.receiveShadow = true;
@@ -494,7 +498,7 @@ export function createPortScene(
     );
     // Laje sobre estacas/paredão: corpo escuro e capa de concreto.
     f.box(L, GROUND + 6 - 0.45, apron, C.quayWall, 0, -6, 0);
-    f.box(L, 0.42, apron, C.concreteLight, 0, GROUND - 0.45, 0);
+    f.box(L, 0.46, apron, C.concreteLight, 0, GROUND - 0.44, 0);
     const edge = f.sub(0, GROUND, -apron / 2); // face do cais em z local = -apron/2
     for (let x = -L / 2 + 1; x < L / 2 - 1; x += 2.4)
       edge.box(
@@ -559,9 +563,9 @@ export function createPortScene(
     steel = new FlatMesh();
   const rank = (w: number) => (w >= 11 ? 2 : w >= 8.5 ? 1 : 0);
   for (const road of roads) {
-    const y = GROUND + 0.06 + rank(road.width) * 0.004;
+    const y = GROUND + 0.18 + rank(road.width) * 0.015;
     // Acostamento claro por baixo dá contorno nítido; nas junções o asfalto o cobre.
-    shoulder.strip(road.line, road.width + 1.6, GROUND + 0.03);
+    shoulder.strip(road.line, road.width + 1.6, GROUND + 0.11);
     asphalt.strip(road.line, road.width, y);
     // Tampas redondas nas pontas e nós de junção fecham as emendas entre vias.
     const nodes = road.line.filter(
@@ -569,7 +573,7 @@ export function createPortScene(
         i === 0 || i === all.length - 1 || fixedNodes.has(nodeKey(p)),
     );
     for (const p of nodes) {
-      shoulder.disc(p, road.width / 2 + 0.8, GROUND + 0.03);
+      shoulder.disc(p, road.width / 2 + 0.8, GROUND + 0.11);
       asphalt.disc(p, road.width / 2, y);
     }
     if (road.width >= 8.5) {
@@ -588,30 +592,46 @@ export function createPortScene(
           b = { x: s.x + hx - wx, z: s.z + hz - wz },
           cc = { x: s.x + hx + wx, z: s.z + hz + wz },
           d = { x: s.x - hx + wx, z: s.z - hz + wz };
-        paint.tri(a, b, cc, GROUND + 0.075);
-        paint.tri(a, cc, d, GROUND + 0.075);
+        paint.tri(a, b, cc, GROUND + 0.25);
+        paint.tri(a, cc, d, GROUND + 0.25);
       }
     }
   }
   for (const rail of rails) {
-    ballast.strip(rail, 3.4, GROUND + 0.025);
+    ballast.strip(rail, 3.4, GROUND + 0.06);
     for (const s of stations(rail, 1.8, 0.9))
-      g.sub(s.x, 0.03, s.z, s.angle).box(0.5, 0.1, 2.5, C.sleeper);
+      g.sub(s.x, 0.08, s.z, s.angle).box(0.5, 0.1, 2.5, C.sleeper);
     for (const off of [-0.72, 0.72])
-      steel.strip(offsetLine(rail, off), 0.18, GROUND + 0.16);
+      steel.strip(offsetLine(rail, off), 0.18, GROUND + 0.24);
   }
-  const flat: [FlatMesh, string][] = [
-    [shoulder, C.concreteLight],
-    [asphalt, C.asphalt],
-    [paint, C.marking],
-    [ballast, C.ballast],
-    [steel, C.rail],
+  const flat: [FlatMesh, string, number, number, string][] = [
+    [ballast, C.ballast, -1, 1, "lastro"],
+    [shoulder, C.concreteLight, -2, 2, "acostamento"],
+    [asphalt, C.asphalt, -3, 3, "asfalto"],
+    [paint, C.marking, -4, 4, "sinalizacao-viaria"],
+    [steel, C.rail, -4, 4, "trilhos"],
   ];
-  for (const [mesh, color] of flat) {
-    const geometry = mesh.geometry();
-    statics.addGeometry(geometry, color);
-    geometry.dispose();
+  const roadsGroup = new THREE.Group();
+  roadsGroup.name = "vias";
+  for (const [flatMesh, color, offset, order, layerName] of flat) {
+    const geometry = flatMesh.geometry();
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.9,
+      metalness: layerName === "trilhos" ? 0.35 : 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: offset,
+      polygonOffsetUnits: offset,
+    });
+    const surface = new THREE.Mesh(geometry, mat);
+    surface.name = layerName;
+    surface.castShadow = false;
+    surface.receiveShadow = true;
+    surface.renderOrder = order;
+    roadsGroup.add(surface);
+    disposables.push(geometry, mat);
   }
+  scene.add(roadsGroup);
 
   // ---------- Edificações do OSM ----------
   const refTanks = REFERENCE.tanks.map((t) => ({
@@ -808,7 +828,7 @@ export function createPortScene(
     const side = t.route.width / 4;
     t.group.position.set(
       s.x + Math.sin(angle) * -side,
-      GROUND + 0.12,
+      GROUND + 0.22,
       s.z + Math.cos(angle) * -side,
     );
     t.group.rotation.y = angle;
@@ -930,7 +950,7 @@ export function createPortScene(
   tagLabels.name = "tag-labels";
   scene.add(tagLabels);
 
-  const tagPoleGeo = new THREE.CylinderGeometry(0.45, 0.65, 16, 8);
+  const tagPoleGeo = new THREE.CylinderGeometry(0.32, 0.48, 16, 8);
   const tagHeadGeo = new THREE.SphereGeometry(2.2, 12, 10);
   const ringSegmentsCount = 64;
   const ringPoints: THREE.Vector3[] = [];
@@ -945,16 +965,44 @@ export function createPortScene(
     mat: THREE.MeshStandardMaterial;
     label: CSS2DObject;
     kind: "pin" | "ring";
+    assetKey: string;
+    builtModel?: BuiltAssetModel;
+    poleMesh?: THREE.Mesh;
+    headMesh?: THREE.Mesh;
+    labelOffsetY: number;
     ringMesh?: THREE.LineLoop;
     ringMat?: THREE.LineBasicMaterial;
     tag: TagPosition;
   };
   const tagEntries = new Map<string, TagSceneEntry>();
 
+  const attachPinAsset = (
+    entry: TagSceneEntry,
+    pose: TagPose,
+    assetKey: string,
+  ) => {
+    if (entry.builtModel) {
+      entry.group.remove(entry.builtModel.group);
+      entry.builtModel.dispose();
+    }
+    const built = buildAssetModel(pose.assetType, pose.assetColor);
+    built.group.scale.setScalar(pose.scale3d);
+    entry.group.add(built.group);
+    entry.builtModel = built;
+    entry.assetKey = assetKey;
+
+    const modelTopY = built.size.y * pose.scale3d;
+    const mastBaseY = Math.max(0, modelTopY - 0.4);
+    if (entry.poleMesh) entry.poleMesh.position.y = mastBaseY + 8;
+    if (entry.headMesh) entry.headMesh.position.y = mastBaseY + 16.5;
+    entry.labelOffsetY = mastBaseY + 21;
+  };
+
   const removeTagEntry = (id: string, entry: TagSceneEntry) => {
     tagsGroup.remove(entry.group);
     tagLabels.remove(entry.label);
     entry.label.element.remove();
+    entry.builtModel?.dispose();
     entry.mat.dispose();
     entry.ringMat?.dispose();
     tagEntries.delete(id);
@@ -974,6 +1022,7 @@ export function createPortScene(
     for (const pose of poses) {
       const id = pose.tag.device_id;
       seen.add(id);
+      const assetKey = `${pose.assetType}:${pose.assetColor}:${pose.scale3d}`;
 
       let entry = tagEntries.get(id);
       if (entry && entry.kind !== pose.kind) {
@@ -991,16 +1040,16 @@ export function createPortScene(
           metalness: 0.1,
         });
 
+        let poleMesh: THREE.Mesh | undefined;
+        let headMesh: THREE.Mesh | undefined;
         let ringMesh: THREE.LineLoop | undefined;
         let ringMat: THREE.LineBasicMaterial | undefined;
         if (pose.kind === "pin") {
-          const pole = new THREE.Mesh(tagPoleGeo, mat);
-          pole.position.y = 8;
-          pole.castShadow = true;
-          const head = new THREE.Mesh(tagHeadGeo, mat);
-          head.position.y = 16.5;
-          head.castShadow = true;
-          group.add(pole, head);
+          poleMesh = new THREE.Mesh(tagPoleGeo, mat);
+          poleMesh.castShadow = true;
+          headMesh = new THREE.Mesh(tagHeadGeo, mat);
+          headMesh.castShadow = true;
+          group.add(poleMesh, headMesh);
         } else {
           const centerDot = new THREE.Mesh(tagHeadGeo, mat);
           centerDot.scale.setScalar(0.65);
@@ -1020,10 +1069,17 @@ export function createPortScene(
           mat,
           label: null as unknown as CSS2DObject,
           kind: pose.kind,
+          assetKey: pose.kind === "pin" ? "" : assetKey,
+          poleMesh,
+          headMesh,
+          labelOffsetY: pose.kind === "pin" ? 21 : 8,
           ringMesh,
           ringMat,
           tag: pose.tag,
         };
+        if (pose.kind === "pin") {
+          attachPinAsset(created, pose, assetKey);
+        }
         created.label = makeLabel(displayTagName(pose.tag), "tag", () =>
           events.onSelect?.({ type: "tag", tag: created.tag }),
         );
@@ -1031,11 +1087,19 @@ export function createPortScene(
         tagsGroup.add(group);
         tagLabels.add(created.label);
         tagEntries.set(id, created);
+      } else if (entry.kind === "pin" && entry.assetKey !== assetKey) {
+        attachPinAsset(entry, pose, assetKey);
       }
 
       entry.tag = pose.tag;
       entry.group.position.set(pose.x, pose.y, pose.z);
-      entry.group.userData.selection = { type: "tag", tag: pose.tag };
+      const selection: SceneSelection = { type: "tag", tag: pose.tag };
+      entry.group.userData.selection = selection;
+      entry.builtModel?.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.userData.selection = selection;
+        }
+      });
 
       const colorHex = dimmed ? "#64748b" : pose.color;
       const isMuted =
@@ -1079,11 +1143,7 @@ export function createPortScene(
         : pose.state === "offline"
           ? "0.75"
           : "1";
-      entry.label.position.set(
-        pose.x,
-        pose.y + (pose.kind === "pin" ? 21 : 8),
-        pose.z,
-      );
+      entry.label.position.set(pose.x, pose.y + entry.labelOffsetY, pose.z);
     }
 
     for (const [id, entry] of [...tagEntries.entries()]) {

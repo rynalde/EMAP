@@ -17,6 +17,8 @@ import type { CartographyData, CartographyFeature } from "@/lib/cartography";
 import { mapStyle } from "@/lib/map-style";
 import { PLACES, PORT_CENTER } from "@/lib/port-data";
 import type { Layers, MapCommand, Place, Vessel } from "@/lib/types";
+import { getAssetThumbnail } from "@/lib/port3d/asset-models";
+import { resolveAssetType } from "@/lib/tag-catalog";
 import {
   circlePolygon,
   classifyTagState,
@@ -45,6 +47,8 @@ type Props = {
   showOfflineTags?: boolean;
   trail?: TrailPoint[];
   playbackPoint?: TrailPoint | null;
+  pickCoordsMode?: boolean;
+  onPickCoords?: (coords: [number, number]) => void;
   command: MapCommand | null;
   onSelect: (s: MapSelection) => void;
   onReady: () => void;
@@ -180,6 +184,10 @@ export default function PortMap(props: Props) {
       map.addLayer(models);
       vesselModels.current = models;
       map.on("click", (event) => {
+        if (latest.current.pickCoordsMode && latest.current.onPickCoords) {
+          latest.current.onPickCoords([event.lngLat.lng, event.lngLat.lat]);
+          return;
+        }
         // DOM markers have their own accessible click handlers.
         if (
           (event.originalEvent.target as HTMLElement)?.closest(
@@ -226,6 +234,10 @@ export default function PortMap(props: Props) {
         }
       });
       map.on("mousemove", (event) => {
+        if (latest.current.pickCoordsMode) {
+          map.getCanvas().style.cursor = "crosshair";
+          return;
+        }
         const hitLayers = map.getLayer("tag-ranges-fill")
           ? [...CARTOGRAPHY_HIT_LAYERS, "tag-ranges-fill"]
           : CARTOGRAPHY_HIT_LAYERS;
@@ -280,6 +292,12 @@ export default function PortMap(props: Props) {
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
+    map.getCanvas().style.cursor = props.pickCoordsMode ? "crosshair" : "";
+  }, [props.pickCoordsMode, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
     setCartographyVisibility(map, props.layers);
     vesselModels.current?.setVisible(props.layers.vessels);
     markers.current.forEach((m) => {
@@ -322,6 +340,12 @@ export default function PortMap(props: Props) {
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!ready || !map) return;
+    map.getCanvas().style.cursor = props.pickCoordsMode ? "crosshair" : "";
+  }, [props.pickCoordsMode, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !ready) return;
     vesselModels.current?.update(props.vessels);
     shipMarkers.current.forEach((m) => m.remove());
@@ -352,6 +376,12 @@ export default function PortMap(props: Props) {
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!ready || !map) return;
+    map.getCanvas().style.cursor = props.pickCoordsMode ? "crosshair" : "";
+  }, [props.pickCoordsMode, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !ready) return;
     tagMarkers.current.forEach((m) => m.remove());
     tagMarkers.current = [];
@@ -371,12 +401,18 @@ export default function PortMap(props: Props) {
           ? [tag.last_lng as number, tag.last_lat as number]
           : null;
       if (markerCoords) {
+        const assetEntry = resolveAssetType(tag.metadata?.asset_type, tag.kind);
+        const thumbSrc = getAssetThumbnail(
+          assetEntry.id,
+          tag.metadata?.asset_color,
+        );
         const el = document.createElement("button");
         el.type = "button";
         el.className = "tag-marker";
         el.dataset.state = effectiveState;
         el.dataset.link = tag.link;
         el.dataset.kind = tag.kind;
+        el.dataset.asset = assetEntry.id;
         const name = displayTagName(tag);
         el.setAttribute(
           "aria-label",
@@ -391,7 +427,17 @@ export default function PortMap(props: Props) {
         const label = document.createElement("span");
         label.className = "tag-marker-label";
         label.textContent = name;
-        el.append(dot, label);
+        if (thumbSrc) {
+          const thumbImg = document.createElement("img");
+          thumbImg.className = "tag-marker-thumb";
+          thumbImg.src = thumbSrc;
+          thumbImg.alt = "";
+          thumbImg.width = 22;
+          thumbImg.height = 17;
+          el.append(dot, thumbImg, label);
+        } else {
+          el.append(dot, label);
+        }
 
         el.addEventListener("click", () =>
           latest.current.onSelect({ type: "tag", tag }),
@@ -427,6 +473,12 @@ export default function PortMap(props: Props) {
       features: rangeFeatures,
     });
   }, [props.tags, props.tagNowMs, props.tagsStale, props.showOfflineTags, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    map.getCanvas().style.cursor = props.pickCoordsMode ? "crosshair" : "";
+  }, [props.pickCoordsMode, ready]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -473,6 +525,12 @@ export default function PortMap(props: Props) {
       trailSource.setData({ type: "FeatureCollection", features: [] });
     }
   }, [props.trail, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    map.getCanvas().style.cursor = props.pickCoordsMode ? "crosshair" : "";
+  }, [props.pickCoordsMode, ready]);
 
   useEffect(() => {
     const map = mapRef.current;

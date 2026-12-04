@@ -3326,12 +3326,115 @@ textarea:focus-visible,
   color: #fecaca;
   border-color: #f87171;
 }
+.tag-marker-thumb {
+  display: block;
+  width: 22px;
+  height: 17px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.55));
+}
+.tag-asset-thumb {
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--background) 78%, var(--surface));
+  border: 1px solid var(--border);
+  padding: 2px;
+}
+.tag-asset-thumb-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.tag-preview-3d {
+  position: relative;
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: radial-gradient(
+    circle at 50% 35%,
+    color-mix(in srgb, var(--accent) 11%, var(--surface)),
+    var(--background)
+  );
+  margin: 8px 0 4px;
+}
+.tag-preview-3d-canvas,
+.tag-preview-3d-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tag-preview-3d-canvas canvas {
+  display: block;
+}
+.tag-preview-3d-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--foreground);
+  background: var(--glass);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.tag-preview-3d-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.tag-device-form {
+  padding: 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--background) 82%, var(--surface));
+  border: 1px solid var(--border);
+}
+.tag-form-modal .tag-device-form {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.tag-pick-banner {
+  position: absolute;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  font-size: 12px;
+  color: var(--foreground);
+  white-space: nowrap;
+}
 
 @media (max-width: 760px) {
   .map-tag-notice {
     top: 72px;
     right: 14px;
     max-width: calc(100% - 28px);
+  }
+  .tag-pick-banner {
+    top: 72px;
+    width: calc(100% - 24px);
+    white-space: normal;
+    justify-content: space-between;
   }
   .trail-bar {
     bottom: 96px;

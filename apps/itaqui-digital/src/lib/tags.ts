@@ -19,6 +19,7 @@ export type TagVisualState =
 
 export type TagMetadata = {
   asset_type?: string;
+  asset_color?: string;
   sector?: string;
   notes?: string;
   [key: string]: unknown;

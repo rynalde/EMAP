@@ -19,6 +19,8 @@ import type { PortData } from "@/lib/types";
 import { project } from "@/lib/port3d/geo";
 import { landRing, tagPoses } from "@/lib/port3d/layout";
 import type { PortSceneController, SceneSelection } from "@/lib/port3d/scene";
+import { resolveAssetType } from "@/lib/tag-catalog";
+import { TagAssetPreview3D } from "./tag-asset-preview-3d";
 import {
   classifyTagState,
   displayTagName,
@@ -670,14 +672,27 @@ function SelectionDetails({
 }) {
   if (selection.type === "tag") {
     const { tag } = selection;
-    const { state } = classifyTagState(tag, nowMs);
+    const tagState = classifyTagState(tag, nowMs);
+    const { state } = tagState;
+    const asset = resolveAssetType(tag.metadata?.asset_type, tag.kind);
     const canFocus = isLocated(tag) || isRanged(tag);
     const relativeAge = formatRelativeAge(tag.recorded_at, nowMs);
     return (
       <>
         <div className="eyebrow">TAG · {LINK_LABEL[tag.link].toUpperCase()}</div>
         <h2>{displayTagName(tag)}</h2>
+        <div style={{ marginBottom: 12 }}>
+          <TagAssetPreview3D
+            assetType={tag.metadata?.asset_type}
+            kind={tag.kind}
+            color={tag.metadata?.asset_color}
+            stateColor={VISUAL_STATE_COLOR[tagState.state]}
+            height={108}
+          />
+        </div>
         <dl>
+          <dt>Ativo</dt>
+          <dd>{asset.label}</dd>
           <dt>Status</dt>
           <dd style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <span

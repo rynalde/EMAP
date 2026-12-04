@@ -1,5 +1,5 @@
 "use client";
-import { useActionState, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -7,7 +7,6 @@ import {
   Check,
   Clock3,
   Copy,
-  KeyRound,
   MapPin,
   Plus,
   Radio,
@@ -15,17 +14,10 @@ import {
   Search,
   Server,
   SlidersHorizontal,
-  Trash2,
   X,
 } from "lucide-react";
 import { searchText } from "@/lib/cartography";
-import {
-  deleteDevice,
-  registerDevice,
-  rotateDeviceKey,
-  updateDevice,
-  type TagActionState,
-} from "@/lib/tag-actions";
+import { resolveAssetType } from "@/lib/tag-catalog";
 import {
   classifyTagState,
   displayTagName,
@@ -38,324 +30,10 @@ import {
   type DeviceLink,
   type TagPosition,
 } from "@/lib/tags";
+import { TagAssetThumb } from "./tag-asset-preview-3d";
+import { TagDeviceForm } from "./tag-form";
 
 type LinkFilter = "all" | DeviceLink;
-
-function SideTagCreateForm({
-  onCreated,
-  onCancel,
-}: {
-  onCreated: (deviceId: string, ingestKey?: string) => void;
-  onCancel: () => void;
-}) {
-  const [state, action, pending] = useActionState<TagActionState, FormData>(
-    registerDevice,
-    undefined,
-  );
-
-  useEffect(() => {
-    if (state && !state.error && state.deviceId) {
-      onCreated(state.deviceId, state.ingestKey);
-    }
-  }, [state, onCreated]);
-
-  return (
-    <form className="tag-inline-form" action={action}>
-      <div className="tag-inline-head">
-        <b>Nova tag / gateway</b>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Cancelar criação"
-          onClick={onCancel}
-        >
-          <X size={14} />
-        </button>
-      </div>
-      <div className="tag-inline-grid">
-        <label className="tag-inline-field tag-inline-full">
-          <span>ID do dispositivo *</span>
-          <input
-            name="device_id"
-            required
-            placeholder="Ex.: D447A9BBBC2C, IMEI ou GW001"
-          />
-        </label>
-        <label className="tag-inline-field">
-          <span>Tipo</span>
-          <select name="kind" defaultValue="tag">
-            <option value="tag">Tag</option>
-            <option value="gateway">Gateway</option>
-          </select>
-        </label>
-        <label className="tag-inline-field">
-          <span>Enlace</span>
-          <select name="link" defaultValue="lora">
-            <option value="lora">LoRa</option>
-            <option value="ble_cs">BLE CS</option>
-            <option value="cellular">Celular</option>
-          </select>
-        </label>
-        <label className="tag-inline-field tag-inline-full">
-          <span>Nome do ativo</span>
-          <input name="label" placeholder="Ex.: Empilhadeira 04" />
-        </label>
-        <label className="tag-inline-field">
-          <span>Placa</span>
-          <input name="board_model" placeholder="Ex.: T-Beam" />
-        </label>
-        <label className="tag-inline-field">
-          <span>Setor</span>
-          <input name="sector" placeholder="Ex.: Cais Sul" />
-        </label>
-        <label className="tag-inline-field tag-inline-full">
-          <span>Tipo de ativo</span>
-          <input name="asset_type" placeholder="Ex.: Caminhão, guindaste" />
-        </label>
-        <label className="tag-inline-field tag-inline-full">
-          <span>Observações</span>
-          <input name="notes" placeholder="Opcional" />
-        </label>
-      </div>
-      {state?.error && (
-        <p className="tag-inline-status error" role="alert">
-          {state.error}
-        </p>
-      )}
-      <div className="tag-inline-actions">
-        <button
-          type="submit"
-          className="primary-button"
-          disabled={pending}
-        >
-          {pending ? "Cadastrando…" : "Cadastrar"}
-        </button>
-        <button type="button" className="tag-action-btn" onClick={onCancel}>
-          Cancelar
-        </button>
-      </div>
-    </form>
-  );
-}
-
-function SideTagConfigForm({
-  device,
-  isAdmin,
-  onUpdated,
-  onRotated,
-  onDeleted,
-  onClose,
-}: {
-  device: TagPosition;
-  isAdmin: boolean;
-  onUpdated: () => void;
-  onRotated: (deviceId: string, ingestKey: string) => void;
-  onDeleted: () => void;
-  onClose: () => void;
-}) {
-  const [updateState, updateAction, updatePending] = useActionState<
-    TagActionState,
-    FormData
-  >(updateDevice, undefined);
-  const [rotateState, rotateAction, rotatePending] = useActionState<
-    TagActionState,
-    FormData
-  >(rotateDeviceKey, undefined);
-  const [deleteState, deleteAction, deletePending] = useActionState<
-    TagActionState,
-    FormData
-  >(deleteDevice, undefined);
-
-  useEffect(() => {
-    if (updateState && !updateState.error && updateState.message) {
-      onUpdated();
-    }
-  }, [updateState, onUpdated]);
-
-  useEffect(() => {
-    if (rotateState?.ingestKey && rotateState.deviceId) {
-      onRotated(rotateState.deviceId, rotateState.ingestKey);
-    }
-  }, [rotateState, onRotated]);
-
-  useEffect(() => {
-    if (deleteState && !deleteState.error && deleteState.message) {
-      onDeleted();
-    }
-  }, [deleteState, onDeleted]);
-
-  const statusError =
-    updateState?.error || rotateState?.error || deleteState?.error;
-  const statusOk = updateState?.message;
-
-  return (
-    <div className="tag-inline-form">
-      <div className="tag-inline-head">
-        <b>Configurar {displayTagName(device)}</b>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Fechar configuração"
-          onClick={onClose}
-        >
-          <X size={14} />
-        </button>
-      </div>
-      <form key={device.device_id} action={updateAction}>
-        <input type="hidden" name="device_id" value={device.device_id} />
-        <div className="tag-inline-grid">
-          <label className="tag-inline-field tag-inline-full">
-            <span>Nome do ativo</span>
-            <input
-              name="label"
-              defaultValue={device.label ?? ""}
-              placeholder={device.device_id}
-            />
-          </label>
-          <label className="tag-inline-field">
-            <span>Placa</span>
-            <input
-              name="board_model"
-              defaultValue={device.board_model ?? ""}
-              placeholder="Ex.: T-Beam"
-            />
-          </label>
-          <label className="tag-inline-field">
-            <span>Setor</span>
-            <input
-              name="sector"
-              defaultValue={
-                typeof device.metadata?.sector === "string"
-                  ? device.metadata.sector
-                  : ""
-              }
-              placeholder="Ex.: Berço 102"
-            />
-          </label>
-          <label className="tag-inline-field tag-inline-full">
-            <span>Tipo de ativo</span>
-            <input
-              name="asset_type"
-              defaultValue={
-                typeof device.metadata?.asset_type === "string"
-                  ? device.metadata.asset_type
-                  : ""
-              }
-              placeholder="Ex.: Empilhadeira"
-            />
-          </label>
-          <label className="tag-inline-field tag-inline-full">
-            <span>Observações</span>
-            <input
-              name="notes"
-              defaultValue={
-                typeof device.metadata?.notes === "string"
-                  ? device.metadata.notes
-                  : ""
-              }
-              placeholder="Observações operacionais"
-            />
-          </label>
-          <label className="tag-inline-field">
-            <span>Latitude fixa</span>
-            <input
-              name="last_lat"
-              type="number"
-              step="any"
-              defaultValue={device.last_lat ?? ""}
-              placeholder="-2.5757"
-            />
-          </label>
-          <label className="tag-inline-field">
-            <span>Longitude fixa</span>
-            <input
-              name="last_lng"
-              type="number"
-              step="any"
-              defaultValue={device.last_lng ?? ""}
-              placeholder="-44.3668"
-            />
-          </label>
-        </div>
-        <label className="tag-offline-toggle" style={{ marginTop: 6 }}>
-          <input type="checkbox" name="clear_coords" />
-          <span>Limpar coordenadas fixas</span>
-        </label>
-        {statusError && (
-          <p className="tag-inline-status error" role="alert">
-            {statusError}
-          </p>
-        )}
-        {statusOk && !statusError && (
-          <p className="tag-inline-status" role="status">
-            {statusOk}
-          </p>
-        )}
-        <div className="tag-inline-actions">
-          <button
-            type="submit"
-            className="primary-button"
-            disabled={updatePending}
-          >
-            {updatePending ? "Salvando…" : "Salvar"}
-          </button>
-          <button type="button" className="tag-action-btn" onClick={onClose}>
-            Fechar
-          </button>
-        </div>
-      </form>
-
-      <div className="tag-inline-extra-actions">
-        <form
-          action={rotateAction}
-          onSubmit={(e) => {
-            if (
-              !window.confirm(
-                `Gerar nova chave para ${displayTagName(device)}? A chave atual deixará de funcionar.`,
-              )
-            ) {
-              e.preventDefault();
-            }
-          }}
-        >
-          <input type="hidden" name="device_id" value={device.device_id} />
-          <button
-            type="submit"
-            className="tag-action-btn"
-            disabled={rotatePending}
-          >
-            <KeyRound size={12} />{" "}
-            {rotatePending ? "Gerando…" : "Rotacionar chave"}
-          </button>
-        </form>
-        {isAdmin && (
-          <form
-            action={deleteAction}
-            onSubmit={(e) => {
-              if (
-                !window.confirm(
-                  `Remover ${displayTagName(device)} (${device.device_id}) e todo o histórico de leituras?`,
-                )
-              ) {
-                e.preventDefault();
-              }
-            }}
-          >
-            <input type="hidden" name="device_id" value={device.device_id} />
-            <button
-              type="submit"
-              className="tag-action-btn tag-danger-btn"
-              disabled={deletePending}
-            >
-              <Trash2 size={12} />{" "}
-              {deletePending ? "Removendo…" : "Remover"}
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
-  );
-}
 
 export function TagList({
   tags,
@@ -371,6 +49,9 @@ export function TagList({
   onToggleShowOffline,
   editingDeviceId,
   onEditDevice,
+  pickingCoords = false,
+  pickedCoords = null,
+  onRequestPickCoords,
   onMutateTags,
   onSelect,
   onFocus,
@@ -389,6 +70,9 @@ export function TagList({
   onToggleShowOffline: () => void;
   editingDeviceId: string | null;
   onEditDevice: (deviceId: string | null) => void;
+  pickingCoords?: boolean;
+  pickedCoords?: [number, number] | null;
+  onRequestPickCoords?: () => void;
   onMutateTags: () => void;
   onSelect: (tag: TagPosition) => void;
   onFocus: (coordinates: [number, number]) => void;
@@ -424,12 +108,14 @@ export function TagList({
     return tags.filter((t) => {
       if (linkFilter !== "all" && t.link !== linkFilter) return false;
       if (!q) return true;
+      const assetEntry = resolveAssetType(t.metadata?.asset_type, t.kind);
       const haystack = searchText(
         [
           displayTagName(t),
           t.device_id,
           t.metadata?.sector,
           t.metadata?.asset_type,
+          assetEntry.label,
           t.reported_by_label,
           t.reported_by,
         ]
@@ -503,13 +189,19 @@ export function TagList({
       )}
 
       {creating && canManage && (
-        <SideTagCreateForm
-          onCreated={(deviceId, ingestKey) => {
-            if (ingestKey) {
-              setRevealedKey({ deviceId, ingestKey });
-              setCopied(false);
-            }
+        <TagDeviceForm
+          mode="create"
+          compact
+          pickingCoords={pickingCoords}
+          pickedCoords={pickedCoords}
+          onRequestPickCoords={onRequestPickCoords}
+          onSaved={() => {
             setCreating(false);
+            onMutateTags();
+          }}
+          onKeyRevealed={(deviceId: string, ingestKey: string) => {
+            setRevealedKey({ deviceId, ingestKey });
+            setCopied(false);
             onMutateTags();
           }}
           onCancel={() => setCreating(false)}
@@ -632,6 +324,7 @@ export function TagList({
             const coords = effectiveTagCoordinates(t);
             const trailActive = activeTrailId === t.device_id;
             const isEditing = editingDeviceId === t.device_id;
+            const assetEntry = resolveAssetType(t.metadata?.asset_type, t.kind);
             return (
               <article
                 key={t.device_id}
@@ -648,9 +341,16 @@ export function TagList({
                     style={{ backgroundColor: VISUAL_STATE_COLOR[state] }}
                     title={VISUAL_STATE_LABEL[state]}
                   />
+                  <TagAssetThumb
+                    assetType={t.metadata?.asset_type}
+                    kind={t.kind}
+                    color={t.metadata?.asset_color}
+                    size={34}
+                  />
                   <span className="vessel-copy">
                     <b>{displayTagName(t)}</b>
                     <span>
+                      {assetEntry.label} <span className="divider-dot">·</span>{" "}
                       {t.device_id} <span className="divider-dot">·</span>{" "}
                       {LINK_LABEL[t.link]}
                       {t.metadata?.sector ? (
@@ -711,11 +411,16 @@ export function TagList({
                   )}
                 </div>
                 {isEditing && canManage && (
-                  <SideTagConfigForm
+                  <TagDeviceForm
+                    mode="edit"
+                    compact
                     device={t}
                     isAdmin={isAdmin}
-                    onUpdated={onMutateTags}
-                    onRotated={(deviceId, ingestKey) => {
+                    pickingCoords={pickingCoords}
+                    pickedCoords={pickedCoords}
+                    onRequestPickCoords={onRequestPickCoords}
+                    onSaved={() => onMutateTags()}
+                    onKeyRevealed={(deviceId: string, ingestKey: string) => {
                       setRevealedKey({ deviceId, ingestKey });
                       setCopied(false);
                       onMutateTags();
@@ -724,7 +429,7 @@ export function TagList({
                       onEditDevice(null);
                       onMutateTags();
                     }}
-                    onClose={() => onEditDevice(null)}
+                    onCancel={() => onEditDevice(null)}
                   />
                 )}
               </article>
@@ -745,6 +450,7 @@ export function TagList({
             const { state } = classifyTagState(g, nowMs);
             const coords = effectiveTagCoordinates(g);
             const isEditing = editingDeviceId === g.device_id;
+            const assetEntry = resolveAssetType(g.metadata?.asset_type, g.kind);
             return (
               <article
                 key={g.device_id}
@@ -761,11 +467,25 @@ export function TagList({
                     style={{ backgroundColor: VISUAL_STATE_COLOR[state] }}
                     title={VISUAL_STATE_LABEL[state]}
                   />
+                  <TagAssetThumb
+                    assetType={g.metadata?.asset_type}
+                    kind={g.kind}
+                    color={g.metadata?.asset_color}
+                    size={34}
+                  />
                   <span className="vessel-copy">
                     <b>{displayTagName(g)}</b>
                     <span>
+                      {assetEntry.label} <span className="divider-dot">·</span>{" "}
                       {g.device_id} <span className="divider-dot">·</span>{" "}
                       {LINK_LABEL[g.link]}
+                      {g.metadata?.sector ? (
+                        <>
+                          {" "}
+                          <span className="divider-dot">·</span>{" "}
+                          {g.metadata.sector}
+                        </>
+                      ) : null}
                     </span>
                     <small>
                       {VISUAL_STATE_LABEL[state]}{" "}
@@ -801,11 +521,16 @@ export function TagList({
                   </div>
                 )}
                 {isEditing && canManage && (
-                  <SideTagConfigForm
+                  <TagDeviceForm
+                    mode="edit"
+                    compact
                     device={g}
                     isAdmin={isAdmin}
-                    onUpdated={onMutateTags}
-                    onRotated={(deviceId, ingestKey) => {
+                    pickingCoords={pickingCoords}
+                    pickedCoords={pickedCoords}
+                    onRequestPickCoords={onRequestPickCoords}
+                    onSaved={() => onMutateTags()}
+                    onKeyRevealed={(deviceId: string, ingestKey: string) => {
                       setRevealedKey({ deviceId, ingestKey });
                       setCopied(false);
                       onMutateTags();
@@ -814,7 +539,7 @@ export function TagList({
                       onEditDevice(null);
                       onMutateTags();
                     }}
-                    onClose={() => onEditDevice(null)}
+                    onCancel={() => onEditDevice(null)}
                   />
                 )}
               </article>

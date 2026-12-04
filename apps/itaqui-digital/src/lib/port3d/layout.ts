@@ -9,6 +9,7 @@ import {
   type TagPosition,
   type TagVisualState,
 } from "@/lib/tags";
+import { resolveAssetType, type AssetTypeId } from "../tag-catalog";
 import {
   headingToRotationY,
   headingVector,
@@ -190,6 +191,9 @@ export type TagPose = {
   state: TagVisualState;
   ageMs: number | null;
   color: string;
+  assetType: AssetTypeId;
+  assetColor: string;
+  scale3d: number;
 };
 
 export type TagPosesResult = {
@@ -227,6 +231,8 @@ export function tagPoses(
     }
 
     const color = VISUAL_STATE_COLOR[state];
+    const asset = resolveAssetType(tag.metadata?.asset_type, tag.kind);
+    const assetColor = tag.metadata?.asset_color?.trim() || asset.defaultColor;
     if (isLocated(tag)) {
       if (!inBbox(tag.lng, tag.lat)) {
         outOfBounds += 1;
@@ -243,6 +249,9 @@ export function tagPoses(
         state,
         ageMs,
         color,
+        assetType: asset.id,
+        assetColor,
+        scale3d: asset.scale3d,
       });
     } else if (isRanged(tag)) {
       if (!inBbox(tag.origin_lng, tag.origin_lat)) {
@@ -261,6 +270,9 @@ export function tagPoses(
         state,
         ageMs,
         color,
+        assetType: asset.id,
+        assetColor,
+        scale3d: asset.scale3d,
       });
     } else {
       withoutPosition += 1;

@@ -43,7 +43,7 @@ function parseMetadataFromForm(
     }
   }
 
-  for (const key of ["asset_type", "sector", "notes"] as const) {
+  for (const key of ["asset_type", "asset_color", "sector", "notes"] as const) {
     if (form.has(key)) {
       hasAny = true;
       const v = value(form, key);
@@ -68,6 +68,27 @@ export async function registerDevice(
   _: TagActionState,
   form: FormData,
 ): Promise<TagActionState> {
+  const rawLat = value(form, "last_lat");
+  const rawLng = value(form, "last_lng");
+  let lastLat: number | null = null;
+  let lastLng: number | null = null;
+
+  if (rawLat !== null || rawLng !== null) {
+    if (rawLat === null || rawLng === null) {
+      return { error: "Informe latitude e longitude juntas." };
+    }
+    lastLat = parseCoordinate(rawLat);
+    lastLng = parseCoordinate(rawLng);
+    if (
+      lastLat === null ||
+      lastLng === null ||
+      Number.isNaN(lastLat) ||
+      Number.isNaN(lastLng)
+    ) {
+      return { error: "Coordenadas inválidas." };
+    }
+  }
+
   const supabase = await createClient();
   const { data, error } = await supabase
     .rpc("manage_register_device", {
@@ -81,10 +102,25 @@ export async function registerDevice(
     .single<{ device_id: string; ingest_key: string }>();
 
   if (error) return { error: rpcErrorMessage(error) };
+
+  let warningSuffix = "";
+  if (lastLat !== null && lastLng !== null) {
+    const { error: coordError } = await supabase
+      .rpc("manage_update_device", {
+        p_device_id: data.device_id,
+        p_last_lat: lastLat,
+        p_last_lng: lastLng,
+      })
+      .single<{ device_id: string }>();
+    if (coordError) {
+      warningSuffix = ` (coordenadas iniciais não aplicadas: ${rpcErrorMessage(coordError)})`;
+    }
+  }
+
   revalidatePath("/tags");
   revalidatePath("/");
   return {
-    message: `Dispositivo ${data.device_id} cadastrado.`,
+    message: `Dispositivo ${data.device_id} cadastrado.${warningSuffix}`,
     deviceId: data.device_id,
     ingestKey: data.ingest_key,
   };

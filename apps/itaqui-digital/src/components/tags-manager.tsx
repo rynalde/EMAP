@@ -1,27 +1,19 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import {
+  Box,
   Check,
   Copy,
   History,
-  KeyRound,
   Map as MapIcon,
-  Box,
   Pencil,
   Plus,
-  Trash2,
   X,
 } from "lucide-react";
 import { searchText } from "@/lib/cartography";
-import {
-  deleteDevice,
-  registerDevice,
-  rotateDeviceKey,
-  updateDevice,
-  type TagActionState,
-} from "@/lib/tag-actions";
+import { resolveAssetType } from "@/lib/tag-catalog";
 import {
   KIND_LABEL,
   LINK_LABEL,
@@ -34,11 +26,11 @@ import {
   formatRelativeAge,
   isLocated,
   isRanged,
-  type DeviceKind,
-  type DeviceLink,
   type TagPosition,
   type TagsResponse,
 } from "@/lib/tags";
+import { TagAssetThumb } from "./tag-asset-preview-3d";
+import { TagDeviceForm } from "./tag-form";
 import { TagHistoryPanel } from "./tag-history-panel";
 
 type FilterKey = "all" | "tag" | "gateway" | "lora" | "ble_cs" | "cellular";
@@ -84,17 +76,16 @@ export function TagsWorkspace({
     useState<string>(initialSelectedId);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formModal, setFormModal] = useState<
+    { mode: "create" } | { mode: "edit"; deviceId: string } | null
+  >(null);
   const [revealedKey, setRevealedKey] = useState<{
     deviceId: string;
     ingestKey: string;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => initialNowMs ?? Date.now());
-  const [registerKind, setRegisterKind] = useState<DeviceKind>("tag");
-  const [registerLink, setRegisterLink] = useState<DeviceLink>("lora");
-
-  const registerFormRef = useRef<HTMLFormElement>(null);
 
   const fallbackData = useMemo<TagsResponse>(
     () => ({
@@ -127,6 +118,17 @@ export function TagsWorkspace({
       }
     }
   }, [data?.agora]);
+
+  useEffect(() => {
+    if (!formModal) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setFormModal(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [formModal]);
 
   const initialById = useMemo(() => {
     const map = new Map<string, TagPosition>();
@@ -162,75 +164,11 @@ export function TagsWorkspace({
 
   const editingDevice = useMemo(
     () =>
-      editingId
-        ? (devices.find((d) => d.device_id === editingId) ?? null)
+      formModal?.mode === "edit"
+        ? (devices.find((d) => d.device_id === formModal.deviceId) ?? null)
         : null,
-    [devices, editingId],
+    [devices, formModal],
   );
-
-  const [registerState, registerAction, registerPending] = useActionState<
-    TagActionState,
-    FormData
-  >(registerDevice, undefined);
-
-  const [updateState, updateAction, updatePending] = useActionState<
-    TagActionState,
-    FormData
-  >(updateDevice, undefined);
-
-  const [rotateState, rotateAction, rotatePending] = useActionState<
-    TagActionState,
-    FormData
-  >(rotateDeviceKey, undefined);
-
-  const [deleteState, deleteAction, deletePending] = useActionState<
-    TagActionState,
-    FormData
-  >(deleteDevice, undefined);
-
-  useEffect(() => {
-    if (registerState?.ingestKey && registerState.deviceId) {
-      setRevealedKey({
-        deviceId: registerState.deviceId,
-        ingestKey: registerState.ingestKey,
-      });
-      setCopiedKey(false);
-      registerFormRef.current?.reset();
-      setRegisterKind("tag");
-      setRegisterLink("lora");
-      void mutate();
-    } else if (registerState?.message && !registerState.error) {
-      registerFormRef.current?.reset();
-      void mutate();
-    }
-  }, [registerState, mutate]);
-
-  useEffect(() => {
-    if (rotateState?.ingestKey && rotateState.deviceId) {
-      setRevealedKey({
-        deviceId: rotateState.deviceId,
-        ingestKey: rotateState.ingestKey,
-      });
-      setCopiedKey(false);
-      void mutate();
-    }
-  }, [rotateState, mutate]);
-
-  useEffect(() => {
-    if (updateState?.message && !updateState.error) {
-      setEditingId(null);
-      void mutate();
-    }
-  }, [updateState, mutate]);
-
-  useEffect(() => {
-    if (deleteState?.message && !deleteState.error) {
-      if (editingId === deleteState.deviceId) {
-        setEditingId(null);
-      }
-      void mutate();
-    }
-  }, [deleteState, editingId, mutate]);
 
   const filterCounts = useMemo(() => {
     return {
@@ -255,12 +193,14 @@ export function TagsWorkspace({
         return false;
       }
       if (!q) return true;
+      const resolvedAsset = resolveAssetType(d.metadata?.asset_type, d.kind);
       const haystack = searchText(
         [
           d.label ?? "",
           d.device_id,
           d.metadata?.sector ?? "",
           d.metadata?.asset_type ?? "",
+          resolvedAsset.label,
           d.board_model ?? "",
         ].join(" "),
       );
@@ -280,16 +220,10 @@ export function TagsWorkspace({
     }
   };
 
-  const actionFeedback =
-    updateState?.error ||
-    rotateState?.error ||
-    deleteState?.error ||
-    updateState?.message ||
-    rotateState?.message ||
-    deleteState?.message;
-  const actionIsError = Boolean(
-    updateState?.error || rotateState?.error || deleteState?.error,
-  );
+  const showModal =
+    canManage &&
+    formModal !== null &&
+    (formModal.mode === "create" || editingDevice !== null);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
@@ -384,6 +318,21 @@ export function TagsWorkspace({
             >
               Modo demonstração
             </span>
+          )}
+          {canManage && (
+            <button
+              type="button"
+              className="admin-button primary"
+              onClick={() => {
+                setActionNotice(null);
+                setTab("manage");
+                setFormModal({ mode: "create" });
+              }}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
+              <Plus size={14} />
+              <span>Cadastrar dispositivo</span>
+            </button>
           )}
           <a
             href="/"
@@ -585,13 +534,9 @@ export function TagsWorkspace({
               </div>
             </div>
 
-            {actionFeedback && (
-              <p
-                className={`admin-status ${actionIsError ? "error" : ""}`}
-                role={actionIsError ? "alert" : "status"}
-                aria-live="polite"
-              >
-                {actionFeedback}
+            {actionNotice && (
+              <p className="admin-status" role="status" aria-live="polite">
+                {actionNotice}
               </p>
             )}
 
@@ -624,15 +569,19 @@ export function TagsWorkspace({
                   {filteredDevices.map((d) => {
                     const visual = classifyTagState(d, nowMs);
                     const stateColor = VISUAL_STATE_COLOR[visual.state];
-                    const assetType =
-                      typeof d.metadata?.asset_type === "string"
-                        ? d.metadata.asset_type
-                        : "";
+                    const resolvedAsset = resolveAssetType(
+                      d.metadata?.asset_type,
+                      d.kind,
+                    );
                     const sector =
                       typeof d.metadata?.sector === "string"
                         ? d.metadata.sector
                         : "";
-                    const subMeta = [assetType, sector, d.board_model ?? ""]
+                    const subMeta = [
+                      resolvedAsset.label,
+                      sector,
+                      d.board_model ?? "",
+                    ]
                       .filter(Boolean)
                       .join(" · ");
 
@@ -650,19 +599,39 @@ export function TagsWorkspace({
                       positionLabel = `${d.last_lat.toFixed(5)}, ${d.last_lng.toFixed(5)} (âncora)`;
                     }
 
+                    const isEditingRow =
+                      formModal?.mode === "edit" &&
+                      formModal.deviceId === d.device_id;
+
                     return (
                       <tr key={d.device_id}>
                         <th scope="row">
-                          <div>{displayTagName(d)}</div>
-                          <small
-                            className="admin-tag"
-                            style={{ fontFamily: "monospace" }}
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 10,
+                            }}
                           >
-                            {d.device_id}
-                          </small>
-                          {subMeta && (
-                            <small className="admin-tag">{subMeta}</small>
-                          )}
+                            <TagAssetThumb
+                              assetType={d.metadata?.asset_type}
+                              kind={d.kind}
+                              color={d.metadata?.asset_color}
+                              size={36}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div>{displayTagName(d)}</div>
+                              <small
+                                className="admin-tag"
+                                style={{ fontFamily: "monospace" }}
+                              >
+                                {d.device_id}
+                              </small>
+                              {subMeta && (
+                                <small className="admin-tag">{subMeta}</small>
+                              )}
+                            </div>
+                          </div>
                         </th>
                         <td>
                           <div>{KIND_LABEL[d.kind]}</div>
@@ -756,98 +725,28 @@ export function TagsWorkspace({
                             </button>
 
                             {canManage && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="admin-button"
-                                  onClick={() =>
-                                    setEditingId((prev) =>
-                                      prev === d.device_id ? null : d.device_id,
-                                    )
-                                  }
-                                  style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 5,
-                                  }}
-                                >
-                                  <Pencil size={13} />
-                                  <span>
-                                    {editingId === d.device_id
-                                      ? "Fechar"
-                                      : "Editar"}
-                                  </span>
-                                </button>
-
-                                <form
-                                  action={rotateAction}
-                                  onSubmit={(e) => {
-                                    if (
-                                      !window.confirm(
-                                        `Rotacionar a chave de ingestão de "${displayTagName(d)}" (${d.device_id})? A chave anterior deixará de funcionar imediatamente.`,
-                                      )
-                                    ) {
-                                      e.preventDefault();
-                                    }
-                                  }}
-                                >
-                                  <input
-                                    type="hidden"
-                                    name="device_id"
-                                    value={d.device_id}
-                                  />
-                                  <button
-                                    type="submit"
-                                    className="admin-button"
-                                    disabled={rotatePending}
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: 5,
-                                    }}
-                                  >
-                                    <KeyRound size={13} />
-                                    <span>Rotacionar chave</span>
-                                  </button>
-                                </form>
-                              </>
-                            )}
-
-                            {isAdmin && (
-                              <form
-                                action={deleteAction}
-                                onSubmit={(e) => {
-                                  if (
-                                    !window.confirm(
-                                      `Remover permanentemente o dispositivo "${displayTagName(d)}" (${d.device_id}) e todo o seu histórico de leituras?`,
-                                    )
-                                  ) {
-                                    e.preventDefault();
-                                  }
+                              <button
+                                type="button"
+                                className="admin-button"
+                                onClick={() => {
+                                  setActionNotice(null);
+                                  setFormModal(
+                                    isEditingRow
+                                      ? null
+                                      : { mode: "edit", deviceId: d.device_id },
+                                  );
+                                }}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 5,
                                 }}
                               >
-                                <input
-                                  type="hidden"
-                                  name="device_id"
-                                  value={d.device_id}
-                                />
-                                <button
-                                  type="submit"
-                                  className="admin-button"
-                                  disabled={deletePending}
-                                  style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 5,
-                                    color: "#f3a59c",
-                                    borderColor:
-                                      "color-mix(in srgb, #f3a59c 45%, transparent)",
-                                  }}
-                                >
-                                  <Trash2 size={13} />
-                                  <span>Remover</span>
-                                </button>
-                              </form>
+                                <Pencil size={13} />
+                                <span>
+                                  {isEditingRow ? "Fechar" : "Editar"}
+                                </span>
+                              </button>
                             )}
                           </div>
                         </td>
@@ -864,383 +763,7 @@ export function TagsWorkspace({
                 </tbody>
               </table>
             </div>
-
-            {/* Painel inline de edição */}
-            {canManage && editingDevice && (
-              <form
-                key={editingDevice.device_id}
-                action={updateAction}
-                style={{
-                  marginTop: 8,
-                  padding: 20,
-                  borderRadius: 12,
-                  background: "var(--background)",
-                  border: "1px solid var(--border)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 16,
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 12,
-                  }}
-                >
-                  <div>
-                    <h3>
-                      Editar {KIND_LABEL[editingDevice.kind]}:{" "}
-                      {displayTagName(editingDevice)}
-                    </h3>
-                    <small
-                      className="admin-meta"
-                      style={{ fontFamily: "monospace" }}
-                    >
-                      ID: {editingDevice.device_id} · Enlace:{" "}
-                      {LINK_LABEL[editingDevice.link]}
-                    </small>
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    onClick={() => setEditingId(null)}
-                    aria-label="Cancelar edição"
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-
-                <input
-                  type="hidden"
-                  name="device_id"
-                  value={editingDevice.device_id}
-                />
-
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                    gap: 14,
-                  }}
-                >
-                  <label className="auth-field">
-                    <span>Nome de exibição (label)</span>
-                    <input
-                      name="label"
-                      type="text"
-                      defaultValue={editingDevice.label ?? ""}
-                      placeholder="Ex.: Empilhadeira 04"
-                    />
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Modelo de placa</span>
-                    <input
-                      name="board_model"
-                      type="text"
-                      defaultValue={editingDevice.board_model ?? ""}
-                      placeholder="Ex.: LILYGO T-Beam / nRF54L15"
-                    />
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Tipo de ativo</span>
-                    <input
-                      name="asset_type"
-                      type="text"
-                      defaultValue={
-                        typeof editingDevice.metadata?.asset_type === "string"
-                          ? editingDevice.metadata.asset_type
-                          : ""
-                      }
-                      placeholder="Ex.: Contêiner, Veículo, Rebocador"
-                    />
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Setor</span>
-                    <input
-                      name="sector"
-                      type="text"
-                      defaultValue={
-                        typeof editingDevice.metadata?.sector === "string"
-                          ? editingDevice.metadata.sector
-                          : ""
-                      }
-                      placeholder="Ex.: Berço 101, TEGRAM, Pátio"
-                    />
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Latitude fixa (âncora opcional)</span>
-                    <input
-                      name="last_lat"
-                      type="number"
-                      step="any"
-                      defaultValue={
-                        typeof editingDevice.last_lat === "number"
-                          ? String(editingDevice.last_lat)
-                          : ""
-                      }
-                      placeholder="-2.5757"
-                    />
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Longitude fixa (âncora opcional)</span>
-                    <input
-                      name="last_lng"
-                      type="number"
-                      step="any"
-                      defaultValue={
-                        typeof editingDevice.last_lng === "number"
-                          ? String(editingDevice.last_lng)
-                          : ""
-                      }
-                      placeholder="-44.3668"
-                    />
-                  </label>
-                </div>
-
-                <label className="auth-field">
-                  <span>Observações</span>
-                  <textarea
-                    name="notes"
-                    rows={2}
-                    defaultValue={
-                      typeof editingDevice.metadata?.notes === "string"
-                        ? editingDevice.metadata.notes
-                        : ""
-                    }
-                    placeholder="Notas operacionais ou de instalação…"
-                    style={{
-                      padding: "10px 12px",
-                      color: "var(--foreground)",
-                      background: "var(--surface)",
-                      border: "1px solid var(--border)",
-                      borderRadius: 8,
-                      resize: "vertical",
-                    }}
-                  />
-                </label>
-
-                <label className="admin-check">
-                  <input type="checkbox" name="clear_coords" value="true" />
-                  <span>
-                    Limpar coordenadas fixas
-                    <small>
-                      Remove a âncora manual (last_lat / last_lng) armazenada no
-                      dispositivo.
-                    </small>
-                  </span>
-                </label>
-
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <button
-                    type="submit"
-                    className="admin-button primary"
-                    disabled={updatePending}
-                  >
-                    {updatePending ? "Salvando…" : "Salvar alterações"}
-                  </button>
-                  <button
-                    type="button"
-                    className="admin-button"
-                    onClick={() => setEditingId(null)}
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            )}
           </section>
-
-          {/* Cadastro de dispositivo */}
-          {canManage && (
-            <section
-              className="admin-section"
-              aria-labelledby="tags-register-heading"
-            >
-              <div>
-                <h2 id="tags-register-heading">Cadastrar dispositivo</h2>
-                <p className="admin-meta" style={{ marginTop: 4 }}>
-                  Registra uma nova tag ou gateway e gera imediatamente sua
-                  chave única de ingestão.
-                </p>
-              </div>
-
-              <form
-                ref={registerFormRef}
-                action={registerAction}
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 16,
-                  maxWidth: 820,
-                }}
-              >
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                    gap: 14,
-                  }}
-                >
-                  <label className="auth-field">
-                    <span>Identificador do dispositivo (device_id) *</span>
-                    <input
-                      name="device_id"
-                      type="text"
-                      required
-                      placeholder={
-                        registerKind === "tag" && registerLink === "ble_cs"
-                          ? "16 hex (ex.: a1b2c3d4e5f60708)"
-                          : "Ex.: tag-lora-01 ou gw-cais-01"
-                      }
-                    />
-                    {registerKind === "tag" && registerLink === "ble_cs" && (
-                      <small className="admin-meta">
-                        Tags BLE CS exigem exatamente 16 caracteres
-                        hexadecimais.
-                      </small>
-                    )}
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Tipo *</span>
-                    <select
-                      name="kind"
-                      value={registerKind}
-                      onChange={(e) =>
-                        setRegisterKind(e.target.value as DeviceKind)
-                      }
-                      style={{
-                        height: 44,
-                        padding: "0 12px",
-                        color: "var(--foreground)",
-                        background: "var(--background)",
-                        border: "1px solid var(--border)",
-                        borderRadius: 8,
-                      }}
-                    >
-                      <option value="tag">Tag</option>
-                      <option value="gateway">Gateway</option>
-                    </select>
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Enlace *</span>
-                    <select
-                      name="link"
-                      value={registerLink}
-                      onChange={(e) =>
-                        setRegisterLink(e.target.value as DeviceLink)
-                      }
-                      style={{
-                        height: 44,
-                        padding: "0 12px",
-                        color: "var(--foreground)",
-                        background: "var(--background)",
-                        border: "1px solid var(--border)",
-                        borderRadius: 8,
-                      }}
-                    >
-                      <option value="lora">LoRa</option>
-                      <option value="ble_cs">BLE CS</option>
-                      <option value="cellular">Celular</option>
-                    </select>
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Nome de exibição (label)</span>
-                    <input
-                      name="label"
-                      type="text"
-                      placeholder="Ex.: Empilhadeira 07"
-                    />
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Modelo de placa</span>
-                    <input
-                      name="board_model"
-                      type="text"
-                      placeholder="Ex.: LILYGO LoRa32 V2.1"
-                    />
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Tipo de ativo</span>
-                    <input
-                      name="asset_type"
-                      type="text"
-                      placeholder="Ex.: Veículo, Contêiner, Carga"
-                    />
-                  </label>
-
-                  <label className="auth-field">
-                    <span>Setor</span>
-                    <input
-                      name="sector"
-                      type="text"
-                      placeholder="Ex.: Berço 102, TEGRAM"
-                    />
-                  </label>
-                </div>
-
-                <label className="auth-field">
-                  <span>Observações</span>
-                  <textarea
-                    name="notes"
-                    rows={2}
-                    placeholder="Informações adicionais sobre o ativo ou ponto de instalação…"
-                    style={{
-                      padding: "10px 12px",
-                      color: "var(--foreground)",
-                      background: "var(--background)",
-                      border: "1px solid var(--border)",
-                      borderRadius: 8,
-                      resize: "vertical",
-                    }}
-                  />
-                </label>
-
-                {(registerState?.error || registerState?.message) && (
-                  <p
-                    className={`admin-status ${registerState.error ? "error" : ""}`}
-                    role={registerState.error ? "alert" : "status"}
-                    aria-live="polite"
-                  >
-                    {registerState.error ?? registerState.message}
-                  </p>
-                )}
-
-                <div>
-                  <button
-                    type="submit"
-                    className="admin-button primary"
-                    disabled={registerPending}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 6,
-                      height: 42,
-                      padding: "0 18px",
-                    }}
-                  >
-                    <Plus size={16} />
-                    <span>
-                      {registerPending
-                        ? "Cadastrando…"
-                        : "Cadastrar dispositivo"}
-                    </span>
-                  </button>
-                </div>
-              </form>
-            </section>
-          )}
         </>
       ) : (
         <TagHistoryPanel
@@ -1248,6 +771,82 @@ export function TagsWorkspace({
           selectedDeviceId={activeSelectedId}
           onSelectDevice={setSelectedDeviceId}
         />
+      )}
+
+      {/* Modal / slide-over de cadastro e edição */}
+      {showModal && formModal && (
+        <div
+          className="tag-form-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setFormModal(null);
+            }
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 60,
+            background: "rgb(0 0 0 / 0.62)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "stretch",
+            justifyContent: "flex-end",
+            padding: 12,
+          }}
+        >
+          <div
+            className="tag-form-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tag-device-form-title"
+            style={{
+              width: "min(580px, 100%)",
+              maxHeight: "calc(100vh - 24px)",
+              overflowY: "auto",
+              background: "var(--surface)",
+              border: "1px solid var(--border)",
+              borderRadius: 16,
+              padding: 20,
+              boxShadow: "0 20px 50px rgb(0 0 0 / 0.45)",
+            }}
+          >
+            <TagDeviceForm
+              key={
+                formModal.mode === "create"
+                  ? "create"
+                  : `edit-${editingDevice?.device_id ?? formModal.deviceId}`
+              }
+              mode={formModal.mode}
+              device={
+                formModal.mode === "edit"
+                  ? (editingDevice ?? undefined)
+                  : undefined
+              }
+              isAdmin={isAdmin}
+              onKeyRevealed={(deviceId, ingestKey) => {
+                setRevealedKey({ deviceId, ingestKey });
+                setCopiedKey(false);
+                void mutate();
+              }}
+              onSaved={(savedId) => {
+                const isCreate = formModal.mode === "create";
+                setFormModal(null);
+                setActionNotice(
+                  isCreate
+                    ? `Dispositivo ${savedId ?? ""} cadastrado.`.trim()
+                    : `Dispositivo ${savedId ?? ""} atualizado.`.trim(),
+                );
+                void mutate();
+              }}
+              onDeleted={() => {
+                setFormModal(null);
+                setActionNotice("Dispositivo removido.");
+                void mutate();
+              }}
+              onCancel={() => setFormModal(null)}
+            />
+          </div>
+        </div>
       )}
     </div>
   );

@@ -16,7 +16,9 @@ import {
 } from "@/lib/cartography";
 import { getVesselModelInfo } from "@/lib/vessel-model-info";
 import type { MapSelection } from "./port-map";
+import { TagAssetPreview3D } from "./tag-asset-preview-3d";
 import { localTime, SOURCE_URL } from "@/lib/port-data";
+import { resolveAssetType } from "@/lib/tag-catalog";
 import {
   classifyTagState,
   displayTagName,
@@ -77,6 +79,9 @@ export function SelectionCard({
     (tag ? displayTagName(tag) : undefined);
 
   const tagState = tag ? classifyTagState(tag, tagNowMs ?? Date.now()) : null;
+  const tagAsset = tag
+    ? resolveAssetType(tag.metadata?.asset_type, tag.kind)
+    : null;
   const tagSpecs = tag
     ? [tag.board_model, tag.firmware_version].filter(Boolean).join(" · ")
     : "";
@@ -120,7 +125,7 @@ export function SelectionCard({
       {tag && tagState ? (
         <>
           <p className="source-note tag-card-subtitle">
-            ID: {tag.device_id}
+            {tagAsset ? `${tagAsset.label} · ` : ""}ID: {tag.device_id}
             {tagSpecs ? ` · ${tagSpecs}` : ""}
           </p>
           <span className="status-pill">
@@ -130,6 +135,13 @@ export function SelectionCard({
             />
             {VISUAL_STATE_LABEL[tagState.state]}
           </span>
+          <TagAssetPreview3D
+            assetType={tag.metadata?.asset_type}
+            kind={tag.kind}
+            color={tag.metadata?.asset_color}
+            stateColor={VISUAL_STATE_COLOR[tagState.state]}
+            height={108}
+          />
           <div className="detail-grid">
             <div>
               <span>Atualizado</span>
@@ -178,7 +190,7 @@ export function SelectionCard({
             <div className="tag-meta-notes">
               {(tag.metadata.asset_type || tag.metadata.sector) && (
                 <p className="source-note">
-                  {[tag.metadata.asset_type, tag.metadata.sector]
+                  {[tag.metadata.asset_type ? tagAsset?.label : null, tag.metadata.sector]
                     .filter(Boolean)
                     .join(" · ")}
                 </p>

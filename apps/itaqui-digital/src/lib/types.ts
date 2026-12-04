@@ -82,6 +82,7 @@ export type Layers = {
   vessels: boolean;
   berths: boolean;
   labels: boolean;
+  tags: boolean;
 };
 export type MapCommand = {
   type: "home" | "zoomIn" | "zoomOut" | "fly" | "region";

@@ -7,6 +7,7 @@ import {
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { Feature, FeatureCollection, Geometry, Position } from "geojson";
 import { PLACES } from "@/lib/port-data";
+import { displayTagName, type TagPosition } from "@/lib/tags";
 import type { Place, Vessel } from "@/lib/types";
 import { getVesselModelInfo } from "@/lib/vessel-model-info";
 import {
@@ -40,6 +41,7 @@ import {
   ringSegments,
   shipPose,
   type BerthLayout,
+  type TagPose,
 } from "./layout";
 import * as M from "./models";
 import { REFERENCE } from "./reference";
@@ -63,7 +65,8 @@ export type SceneSelection =
     }
   | { type: "illustrative"; berth: BerthLayout; modelLabel: string }
   | { type: "berth"; berth: BerthLayout; vessel?: Vessel }
-  | { type: "place"; place: Place };
+  | { type: "place"; place: Place }
+  | { type: "tag"; tag: TagPosition };
 
 export type PortSceneInput = {
   boundary: Feature<Geometry>;
@@ -80,7 +83,9 @@ export type PortSceneEvents = {
 
 export type PortSceneController = {
   setVessels(vessels: Vessel[], illustrativeFill: boolean): number;
-  focus(target: "home" | string): void;
+  setTags(poses: TagPose[], dimmed?: boolean): void;
+  setTagsVisible(on: boolean): void;
+  focus(target: "home" | string | XZ): void;
   setAutoRotate(on: boolean): void;
   setLabels(on: boolean): void;
   startTour(): void;
@@ -917,6 +922,186 @@ export function createPortScene(
     return current.size;
   }
 
+  // ---------- Tags de rastreamento (LoRa / BLE CS / Celular) ----------
+  const tagsGroup = new THREE.Group();
+  tagsGroup.name = "tags";
+  scene.add(tagsGroup);
+  const tagLabels = new THREE.Group();
+  tagLabels.name = "tag-labels";
+  scene.add(tagLabels);
+
+  const tagPoleGeo = new THREE.CylinderGeometry(0.45, 0.65, 16, 8);
+  const tagHeadGeo = new THREE.SphereGeometry(2.2, 12, 10);
+  const ringSegmentsCount = 64;
+  const ringPoints: THREE.Vector3[] = [];
+  for (let i = 0; i < ringSegmentsCount; i++) {
+    const a = (i / ringSegmentsCount) * Math.PI * 2;
+    ringPoints.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)));
+  }
+  const tagRingUnitGeo = new THREE.BufferGeometry().setFromPoints(ringPoints);
+
+  type TagSceneEntry = {
+    group: THREE.Group;
+    mat: THREE.MeshStandardMaterial;
+    label: CSS2DObject;
+    kind: "pin" | "ring";
+    ringMesh?: THREE.LineLoop;
+    ringMat?: THREE.LineBasicMaterial;
+    tag: TagPosition;
+  };
+  const tagEntries = new Map<string, TagSceneEntry>();
+
+  const removeTagEntry = (id: string, entry: TagSceneEntry) => {
+    tagsGroup.remove(entry.group);
+    tagLabels.remove(entry.label);
+    entry.label.element.remove();
+    entry.mat.dispose();
+    entry.ringMat?.dispose();
+    tagEntries.delete(id);
+  };
+
+  const disposeTags = () => {
+    for (const [id, entry] of [...tagEntries.entries()]) {
+      removeTagEntry(id, entry);
+    }
+    tagPoleGeo.dispose();
+    tagHeadGeo.dispose();
+    tagRingUnitGeo.dispose();
+  };
+
+  function setTags(poses: TagPose[], dimmed = false) {
+    const seen = new Set<string>();
+    for (const pose of poses) {
+      const id = pose.tag.device_id;
+      seen.add(id);
+
+      let entry = tagEntries.get(id);
+      if (entry && entry.kind !== pose.kind) {
+        removeTagEntry(id, entry);
+        entry = undefined;
+      }
+
+      if (!entry) {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({
+          color: dimmed ? "#64748b" : pose.color,
+          emissive: dimmed ? "#64748b" : pose.color,
+          emissiveIntensity: 0.25,
+          roughness: 0.4,
+          metalness: 0.1,
+        });
+
+        let ringMesh: THREE.LineLoop | undefined;
+        let ringMat: THREE.LineBasicMaterial | undefined;
+        if (pose.kind === "pin") {
+          const pole = new THREE.Mesh(tagPoleGeo, mat);
+          pole.position.y = 8;
+          pole.castShadow = true;
+          const head = new THREE.Mesh(tagHeadGeo, mat);
+          head.position.y = 16.5;
+          head.castShadow = true;
+          group.add(pole, head);
+        } else {
+          const centerDot = new THREE.Mesh(tagHeadGeo, mat);
+          centerDot.scale.setScalar(0.65);
+          centerDot.position.y = 1.8;
+          ringMat = new THREE.LineBasicMaterial({
+            color: dimmed ? "#64748b" : pose.color,
+            transparent: true,
+            opacity: 0.85,
+          });
+          ringMesh = new THREE.LineLoop(tagRingUnitGeo, ringMat);
+          ringMesh.position.y = 0.6;
+          group.add(centerDot, ringMesh);
+        }
+
+        const created: TagSceneEntry = {
+          group,
+          mat,
+          label: null as unknown as CSS2DObject,
+          kind: pose.kind,
+          ringMesh,
+          ringMat,
+          tag: pose.tag,
+        };
+        created.label = makeLabel(displayTagName(pose.tag), "tag", () =>
+          events.onSelect?.({ type: "tag", tag: created.tag }),
+        );
+        entry = created;
+        tagsGroup.add(group);
+        tagLabels.add(created.label);
+        tagEntries.set(id, created);
+      }
+
+      entry.tag = pose.tag;
+      entry.group.position.set(pose.x, pose.y, pose.z);
+      entry.group.userData.selection = { type: "tag", tag: pose.tag };
+
+      const colorHex = dimmed ? "#64748b" : pose.color;
+      const isMuted =
+        Boolean(dimmed) ||
+        pose.state === "offline" ||
+        pose.state === "no_position";
+      entry.mat.color.set(colorHex);
+      entry.mat.emissive.set(colorHex);
+      entry.mat.emissiveIntensity = dimmed
+        ? 0.08
+        : pose.state === "live"
+          ? 0.35
+          : 0.15;
+      if (entry.mat.transparent !== isMuted) {
+        entry.mat.transparent = isMuted;
+        entry.mat.needsUpdate = true;
+      }
+      entry.mat.opacity = dimmed ? 0.5 : pose.state === "offline" ? 0.6 : 1;
+
+      if (entry.kind === "ring" && entry.ringMesh && entry.ringMat) {
+        const radius = pose.radiusM ?? 10;
+        entry.ringMesh.scale.set(radius, 1, radius);
+        entry.ringMat.color.set(colorHex);
+        entry.ringMat.opacity = dimmed
+          ? 0.35
+          : pose.state === "offline"
+            ? 0.45
+            : 0.85;
+      }
+
+      const labelText = displayTagName(pose.tag);
+      if (entry.label.element.textContent !== labelText) {
+        entry.label.element.textContent = labelText;
+      }
+      entry.label.element.className = dimmed
+        ? "port3d-label tag dimmed"
+        : `port3d-label tag state-${pose.state}`;
+      entry.label.element.style.borderColor = colorHex;
+      entry.label.element.style.opacity = dimmed
+        ? "0.65"
+        : pose.state === "offline"
+          ? "0.75"
+          : "1";
+      entry.label.position.set(
+        pose.x,
+        pose.y + (pose.kind === "pin" ? 21 : 8),
+        pose.z,
+      );
+    }
+
+    for (const [id, entry] of [...tagEntries.entries()]) {
+      if (!seen.has(id)) removeTagEntry(id, entry);
+    }
+  }
+
+  const syncLabelRenderer = () => {
+    labelRenderer.domElement.style.display =
+      labels.visible || tagLabels.visible ? "" : "none";
+  };
+
+  function setTagsVisible(on: boolean) {
+    tagsGroup.visible = on;
+    tagLabels.visible = on;
+    syncLabelRenderer();
+  }
+
   // ---------- Câmera e foco ----------
   const homeBerth = berths.find((b) => b.id === "102") ?? berths[0];
   const homeTarget = new THREE.Vector3(
@@ -936,29 +1121,34 @@ export function createPortScene(
     t: number;
     start: number;
   } | null = null;
-  function focus(id: "home" | string) {
+  function focus(id: "home" | string | XZ) {
     stopTour();
     let target: THREE.Vector3, position: THREE.Vector3;
-    const b = berths.find((x) => x.id === id);
-    const p = PLACES.find((x) => x.id === id);
-    if (b) {
-      target = new THREE.Vector3(b.quay.x, GROUND, b.quay.z);
-      position = target
-        .clone()
-        .add(
-          new THREE.Vector3(
-            -b.normal.x * 260 - b.along.x * 140,
-            190,
-            -b.normal.z * 260 - b.along.z * 140,
-          ),
-        );
-    } else if (p) {
-      const q = project(p.coordinates);
-      target = new THREE.Vector3(q.x, GROUND, q.z);
-      position = target.clone().add(new THREE.Vector3(-380, 330, 300));
+    if (typeof id === "object" && id !== null) {
+      target = new THREE.Vector3(id.x, GROUND + 6, id.z);
+      position = new THREE.Vector3(id.x - 160, 140, id.z + 160);
     } else {
-      target = home.target.clone();
-      position = home.position.clone();
+      const b = berths.find((x) => x.id === id);
+      const p = PLACES.find((x) => x.id === id);
+      if (b) {
+        target = new THREE.Vector3(b.quay.x, GROUND, b.quay.z);
+        position = target
+          .clone()
+          .add(
+            new THREE.Vector3(
+              -b.normal.x * 260 - b.along.x * 140,
+              190,
+              -b.normal.z * 260 - b.along.z * 140,
+            ),
+          );
+      } else if (p) {
+        const q = project(p.coordinates);
+        target = new THREE.Vector3(q.x, GROUND, q.z);
+        position = target.clone().add(new THREE.Vector3(-380, 330, 300));
+      } else {
+        target = home.target.clone();
+        position = home.position.clone();
+      }
     }
     tween = {
       from: [camera.position.clone(), controls.target.clone()],
@@ -1062,7 +1252,10 @@ export function createPortScene(
       -((e.clientY - rect.top) / rect.height) * 2 + 1,
     );
     raycaster.setFromCamera(pointer, camera);
-    const hit = raycaster.intersectObject(ships, true)[0];
+    const targets: THREE.Object3D[] = tagsGroup.visible
+      ? [ships, tagsGroup]
+      : [ships];
+    const hit = raycaster.intersectObjects(targets, true)[0];
     let o: THREE.Object3D | null = hit?.object ?? null;
     while (o && !o.userData.selection) o = o.parent;
     return (o?.userData.selection as SceneSelection | undefined) ?? null;
@@ -1149,6 +1342,8 @@ export function createPortScene(
 
   return {
     setVessels,
+    setTags,
+    setTagsVisible,
     focus,
     setAutoRotate(on) {
       controls.autoRotate = on && !reducedMotion;
@@ -1157,7 +1352,7 @@ export function createPortScene(
     stopTour,
     setLabels(on) {
       labels.visible = on;
-      labelRenderer.domElement.style.display = on ? "" : "none";
+      syncLabelRenderer();
     },
     dispose() {
       renderer.setAnimationLoop(null);
@@ -1169,6 +1364,7 @@ export function createPortScene(
       renderer.domElement.removeEventListener("pointerup", onUp);
       renderer.domElement.removeEventListener("pointermove", onMove);
       disposeShips();
+      disposeTags();
       controls.dispose();
       disposables.forEach((d) => d.dispose());
       (scene.background as THREE.Texture | null)?.dispose();

@@ -42,3 +42,18 @@ export const getProfile = cache(async () => {
     .maybeSingle<Profile>();
   return data;
 });
+
+// Quem não está aprovado vai direto para a tela de espera após autenticar.
+export async function landing(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  id: string | undefined,
+  next: string,
+) {
+  // O .eq é obrigatório: pela RLS um admin vê todas as linhas.
+  const { data } = await supabase
+    .from("profiles")
+    .select("status")
+    .eq("id", id ?? "")
+    .maybeSingle();
+  return data?.status === "aprovado" ? next : "/aguardando-aprovacao";
+}

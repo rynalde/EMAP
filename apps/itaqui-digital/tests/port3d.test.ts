@@ -11,11 +11,15 @@ import {
   unproject,
 } from "../src/lib/port3d/geo";
 import {
+  GROUND,
+  PORT3D_BBOX,
   berthLayouts,
   berthedVessels,
   landRing,
   shipPose,
+  tagPoses,
 } from "../src/lib/port3d/layout";
+import { VISUAL_STATE_COLOR, type TagPosition } from "../src/lib/tags";
 import type { Vessel } from "../src/lib/types";
 
 const cartography = JSON.parse(
@@ -193,4 +197,124 @@ test("tour easing is continuous, monotonic and ends where it starts moving", asy
   }
   // Nenhum quadro avança mais que a velocidade de cruzeiro (sem saltos).
   assert.ok(maxStep <= (1 / n / (1 - 0.06)) * 1.001, `step ${maxStep}`);
+});
+
+test("tagPoses projects land/water tags, BLE CS rings, bbox filtering and visual states", () => {
+  const land = landRing(cartography);
+  const nowMs = Date.parse("2026-12-03T12:00:00Z");
+
+  const makeTag = (overrides: Partial<TagPosition>): TagPosition => ({
+    device_id: "tag-default",
+    label: null,
+    kind: "tag",
+    link: "lora",
+    board_model: "lilygo-lora32",
+    firmware_version: "1.0.0",
+    recorded_at: new Date(nowMs - 2_000).toISOString(),
+    device_time: null,
+    seq: 1,
+    status: "fix",
+    lat: -2.5757,
+    lng: -44.3668,
+    hdop: 1.2,
+    sats: 9,
+    distance_m: null,
+    battery_mv: 3950,
+    rssi: -82,
+    snr: 8.5,
+    reported_by: "gw-1",
+    reported_by_label: "Gateway 1",
+    origin_lat: null,
+    origin_lng: null,
+    radius_m: null,
+    ...overrides,
+  });
+
+  // Ponto em terra (centro do porto) e ponto na água (berço 103), ambos dentro do PORT3D_BBOX
+  const landCoord: [number, number] = [-44.3668, -2.5757];
+  const waterCoord: [number, number] = [-44.3701, -2.5779];
+  assert.ok(pointInPolygon(project(landCoord), land), "landCoord is on land");
+  assert.ok(!pointInPolygon(project(waterCoord), land), "waterCoord is on water");
+
+  const tags: TagPosition[] = [
+    // 1. Tag ao vivo em terra -> kind "pin", y === GROUND, state === "live"
+    makeTag({
+      device_id: "tag-land-live",
+      lng: landCoord[0],
+      lat: landCoord[1],
+      recorded_at: new Date(nowMs - 3_000).toISOString(),
+    }),
+    // 2. Tag offline (LoRa > 10s, <= 15min) na água -> kind "pin", y === 0, state === "offline"
+    makeTag({
+      device_id: "tag-water-offline",
+      lng: waterCoord[0],
+      lat: waterCoord[1],
+      recorded_at: new Date(nowMs - 45_000).toISOString(),
+    }),
+    // 3. Tag fora da área 3D (PORT3D_BBOX)
+    makeTag({
+      device_id: "tag-oob",
+      lng: PORT3D_BBOX.minLng - 0.01,
+      lat: -2.5757,
+    }),
+    // 4. Tag BLE CS com alcance (isRanged) -> kind "ring" na origem
+    makeTag({
+      device_id: "tag-ble-ring",
+      link: "ble_cs",
+      status: "ok",
+      lat: null,
+      lng: null,
+      origin_lng: landCoord[0],
+      origin_lat: landCoord[1],
+      radius_m: 18,
+      recorded_at: new Date(nowMs - 10_000).toISOString(),
+    }),
+    // 5. Tags sem posição (no_gps / acquiring)
+    makeTag({
+      device_id: "tag-no-gps",
+      status: "no_gps",
+      lat: null,
+      lng: null,
+    }),
+    makeTag({
+      device_id: "tag-acquiring",
+      status: "acquiring",
+      lat: null,
+      lng: null,
+    }),
+    // 6. Tag offline há mais de 15 minutos -> ocultada da cena
+    makeTag({
+      device_id: "tag-hidden",
+      recorded_at: new Date(nowMs - 16 * 60_000).toISOString(),
+    }),
+  ];
+
+  const result = tagPoses(tags, land, nowMs);
+  assert.equal(result.outOfBounds, 1);
+  assert.equal(result.withoutPosition, 2);
+  assert.equal(result.hiddenOffline, 1);
+  assert.equal(result.poses.length, 3);
+
+  const byId = new Map(result.poses.map((p) => [p.tag.device_id, p]));
+
+  const landPose = byId.get("tag-land-live")!;
+  assert.equal(landPose.kind, "pin");
+  assert.equal(landPose.y, GROUND);
+  assert.equal(landPose.state, "live");
+  assert.equal(landPose.color, VISUAL_STATE_COLOR.live);
+
+  const waterPose = byId.get("tag-water-offline")!;
+  assert.equal(waterPose.kind, "pin");
+  assert.equal(waterPose.y, 0);
+  assert.equal(waterPose.state, "offline");
+  assert.equal(waterPose.color, VISUAL_STATE_COLOR.offline);
+
+  const ringPose = byId.get("tag-ble-ring")!;
+  assert.equal(ringPose.kind, "ring");
+  assert.equal(ringPose.radiusM, 18);
+  assert.equal(ringPose.y, GROUND);
+  assert.equal(ringPose.state, "live");
+  const expectedOrigin = project(landCoord);
+  assert.ok(Math.abs(ringPose.x - expectedOrigin.x) < 1e-9);
+  assert.ok(Math.abs(ringPose.z - expectedOrigin.z) < 1e-9);
 });

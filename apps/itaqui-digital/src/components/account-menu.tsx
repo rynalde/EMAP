@@ -1,4 +1,4 @@
-import { LogOut, ShieldCheck } from "lucide-react";
+import { LogOut, Radio, ShieldCheck } from "lucide-react";
 import { ROLE_LABEL } from "@/lib/admin";
 import { signOut } from "@/lib/auth-actions";
 import { createClient, getProfile, getUser } from "@/lib/supabase/server";
@@ -28,6 +28,21 @@ export async function AccountMenu() {
           )}
         </span>
       )}
+      <a
+        href="/tags"
+        className="icon-button"
+        title="Tags e histórico"
+        style={{
+          width: "auto",
+          padding: "0 10px",
+          gap: 6,
+          fontSize: 12,
+          fontWeight: 600,
+        }}
+      >
+        <Radio size={16} />
+        <span>Tags</span>
+      </a>
       {admin && (
         <a
           className="icon-button account-admin"

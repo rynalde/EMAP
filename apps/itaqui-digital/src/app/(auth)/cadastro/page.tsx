@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AuthForm } from "@/components/auth-form";
+import { GoogleAuthButton } from "@/components/google-auth-button";
 import { signup } from "@/lib/auth-actions";
 
 export const metadata: Metadata = { title: "Criar conta — Itaqui Digital" };
@@ -43,6 +44,7 @@ export default function Page() {
           />
         </label>
       </AuthForm>
+      <GoogleAuthButton />
       <nav className="auth-links" aria-label="Outras opções">
         <a href="/login">Já tenho conta</a>
       </nav>

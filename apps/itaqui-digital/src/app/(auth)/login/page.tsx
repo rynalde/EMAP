@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { AuthForm } from "@/components/auth-form";
+import { GoogleAuthButton } from "@/components/google-auth-button";
 import { login } from "@/lib/auth-actions";
-import { safeNext } from "@/lib/auth";
+import { safeNext, SIGNUP_CLOSED } from "@/lib/auth";
 
 export const metadata: Metadata = { title: "Entrar — Itaqui Digital" };
 
@@ -23,6 +24,16 @@ export default async function Page({
           <a href="/esqueci-senha">peça um novo e-mail</a>.
         </p>
       )}
+      {erro === "oauth" && (
+        <p className="auth-notice error" role="alert">
+          Não foi possível entrar com o Google. Tente novamente.
+        </p>
+      )}
+      {erro === "cadastro-fechado" && (
+        <p className="auth-notice error" role="alert">
+          {SIGNUP_CLOSED}
+        </p>
+      )}
       <AuthForm action={login} submit="Entrar" pending="Entrando…">
         <input type="hidden" name="next" value={safeNext(next)} />
         <label className="auth-field">
@@ -39,6 +50,7 @@ export default async function Page({
           />
         </label>
       </AuthForm>
+      <GoogleAuthButton next={safeNext(next)} />
       <nav className="auth-links" aria-label="Outras opções">
         <a href="/esqueci-senha">Esqueci minha senha</a>
         <a href="/cadastro">Criar conta</a>

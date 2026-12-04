@@ -9,7 +9,7 @@ import {
   type AuthState,
 } from "@/lib/auth";
 import { appUrl } from "@/lib/origin";
-import { createClient, getUser } from "@/lib/supabase/server";
+import { createClient, getUser, landing } from "@/lib/supabase/server";
 
 const OTP_TYPES = [
   "email",
@@ -25,22 +25,6 @@ const text = (form: FormData, key: string) =>
 
 // Os templates de e-mail do servidor esperam exatamente esta URL, sem query.
 const confirmUrl = () => appUrl("/auth/confirm");
-
-// O redirect da action segue o 307 do proxy no servidor, mas a URL do navegador
-// fica com o destino pedido; quem não está aprovado já vai direto para a espera.
-async function landing(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  id: string | undefined,
-  next: string,
-) {
-  // O .eq é obrigatório: pela RLS um admin vê todas as linhas.
-  const { data } = await supabase
-    .from("profiles")
-    .select("status")
-    .eq("id", id ?? "")
-    .maybeSingle();
-  return data?.status === "aprovado" ? next : "/aguardando-aprovacao";
-}
 
 function checkPassword(form: FormData): AuthState {
   const password = String(form.get("password") ?? "");
@@ -178,4 +162,16 @@ export async function signOut() {
   const supabase = await createClient();
   await supabase.auth.signOut({ scope: "local" });
   redirect("/login");
+}
+
+export async function signInWithGoogle(form: FormData) {
+  const next = safeNext(form.get("next"));
+  const supabase = await createClient();
+  const redirectTo = await appUrl(`/auth/callback?next=${encodeURIComponent(next)}`);
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo },
+  });
+  if (error || !data.url) redirect("/login?erro=oauth");
+  redirect(data.url);
 }

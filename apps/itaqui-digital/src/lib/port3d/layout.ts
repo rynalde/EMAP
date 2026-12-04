@@ -2,8 +2,17 @@ import type { Feature, FeatureCollection, Geometry, Polygon } from "geojson";
 import { BERTHS } from "@/lib/port-data";
 import type { Vessel } from "@/lib/types";
 import {
+  classifyTagState,
+  isLocated,
+  isRanged,
+  VISUAL_STATE_COLOR,
+  type TagPosition,
+  type TagVisualState,
+} from "@/lib/tags";
+import {
   headingToRotationY,
   headingVector,
+  pointInPolygon,
   project,
   rayHit,
   type XZ,
@@ -161,4 +170,102 @@ export function berthedVessels(vessels: Vessel[]) {
     )
       byBerth.set(v.berth, v);
   return byBerth;
+}
+
+/** Caixa delimitadora da área 3D detalhada do Porto do Itaqui (graus WGS84). */
+export const PORT3D_BBOX = {
+  minLng: -44.375,
+  maxLng: -44.359,
+  minLat: -2.586,
+  maxLat: -2.566,
+} as const;
+
+export type TagPose = {
+  tag: TagPosition;
+  kind: "pin" | "ring";
+  x: number;
+  y: number;
+  z: number;
+  radiusM?: number;
+  state: TagVisualState;
+  ageMs: number | null;
+  color: string;
+};
+
+export type TagPosesResult = {
+  poses: TagPose[];
+  outOfBounds: number;
+  withoutPosition: number;
+  hiddenOffline: number;
+};
+
+function inBbox(lng: number, lat: number): boolean {
+  return (
+    lng >= PORT3D_BBOX.minLng &&
+    lng <= PORT3D_BBOX.maxLng &&
+    lat >= PORT3D_BBOX.minLat &&
+    lat <= PORT3D_BBOX.maxLat
+  );
+}
+
+/** Projeta tags ativas para a cena 3D, separando pinos GNSS e anéis BLE CS. */
+export function tagPoses(
+  tags: TagPosition[],
+  land: XZ[],
+  nowMs: number,
+): TagPosesResult {
+  const poses: TagPose[] = [];
+  let outOfBounds = 0;
+  let withoutPosition = 0;
+  let hiddenOffline = 0;
+
+  for (const tag of tags) {
+    const { state, ageMs, hiddenFromScene } = classifyTagState(tag, nowMs);
+    if (hiddenFromScene) {
+      hiddenOffline += 1;
+      continue;
+    }
+
+    const color = VISUAL_STATE_COLOR[state];
+    if (isLocated(tag)) {
+      if (!inBbox(tag.lng, tag.lat)) {
+        outOfBounds += 1;
+        continue;
+      }
+      const p = project([tag.lng, tag.lat]);
+      const y = pointInPolygon(p, land) ? GROUND : 0;
+      poses.push({
+        tag,
+        kind: "pin",
+        x: p.x,
+        y,
+        z: p.z,
+        state,
+        ageMs,
+        color,
+      });
+    } else if (isRanged(tag)) {
+      if (!inBbox(tag.origin_lng, tag.origin_lat)) {
+        outOfBounds += 1;
+        continue;
+      }
+      const p = project([tag.origin_lng, tag.origin_lat]);
+      const y = pointInPolygon(p, land) ? GROUND : 0;
+      poses.push({
+        tag,
+        kind: "ring",
+        x: p.x,
+        y,
+        z: p.z,
+        radiusM: tag.radius_m,
+        state,
+        ageMs,
+        color,
+      });
+    } else {
+      withoutPosition += 1;
+    }
+  }
+
+  return { poses, outOfBounds, withoutPosition, hiddenOffline };
 }

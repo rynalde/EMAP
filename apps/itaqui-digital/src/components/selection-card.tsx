@@ -1,5 +1,14 @@
 "use client";
-import { X, MapPin, Ship, ArrowUpRight, Box } from "lucide-react";
+import {
+  X,
+  MapPin,
+  Ship,
+  ArrowUpRight,
+  Box,
+  Radio,
+  Route,
+  SlidersHorizontal,
+} from "lucide-react";
 import {
   CATEGORY_LABELS,
   featureCenter,
@@ -8,24 +17,71 @@ import {
 import { getVesselModelInfo } from "@/lib/vessel-model-info";
 import type { MapSelection } from "./port-map";
 import { localTime, SOURCE_URL } from "@/lib/port-data";
+import {
+  classifyTagState,
+  displayTagName,
+  effectiveTagCoordinates,
+  formatBattery,
+  formatRelativeAge,
+  isLocated,
+  isRanged,
+  LINK_LABEL,
+  VISUAL_STATE_COLOR,
+  VISUAL_STATE_LABEL,
+} from "@/lib/tags";
+
 export function SelectionCard({
   selection,
   onClose,
   onFocus,
+  tagNowMs,
+  activeTrailId,
+  trailRange,
+  trailPointsCount,
+  playbackIndex,
+  onToggleTrail,
+  onChangeTrailRange,
+  canManageTags,
+  onConfigureTag,
 }: {
   selection: MapSelection;
   onClose: () => void;
   onFocus: (c: [number, number]) => void;
+  tagNowMs?: number;
+  activeTrailId?: string | null;
+  trailRange?: string;
+  trailPointsCount?: number;
+  playbackIndex?: number | null;
+  onToggleTrail?: (deviceId: string) => void;
+  onChangeTrailRange?: (range: string) => void;
+  canManageTags?: boolean;
+  onConfigureTag?: (deviceId: string) => void;
 }) {
   const vessel = selection.type === "vessel" ? selection.vessel : null,
     place = selection.type === "place" ? selection.place : null,
-    feature = selection.type === "cartography" ? selection.feature : null;
+    feature = selection.type === "cartography" ? selection.feature : null,
+    tag = selection.type === "tag" ? selection.tag : null;
   const model = vessel ? getVesselModelInfo(vessel) : null;
+  const tagCoords: [number, number] | undefined = tag
+    ? (effectiveTagCoordinates(tag) ?? undefined)
+    : undefined;
   const coordinates =
     vessel?.coordinates ||
     place?.coordinates ||
-    (feature ? featureCenter(feature) : undefined);
-  const title = vessel?.name || place?.name || feature?.properties.name;
+    (feature ? featureCenter(feature) : undefined) ||
+    tagCoords;
+  const title =
+    vessel?.name ||
+    place?.name ||
+    feature?.properties.name ||
+    (tag ? displayTagName(tag) : undefined);
+
+  const tagState = tag ? classifyTagState(tag, tagNowMs ?? Date.now()) : null;
+  const tagSpecs = tag
+    ? [tag.board_model, tag.firmware_version].filter(Boolean).join(" · ")
+    : "";
+  const isTrailActive = Boolean(tag && activeTrailId === tag.device_id);
+
   return (
     <section
       className="selection-card glass"
@@ -33,14 +89,24 @@ export function SelectionCard({
     >
       <div className="selection-top">
         <span className="section-label">
-          {vessel ? <Ship size={16} /> : <Box size={16} />}{" "}
+          {vessel ? (
+            <Ship size={16} />
+          ) : tag ? (
+            <Radio size={16} />
+          ) : (
+            <Box size={16} />
+          )}{" "}
           {vessel
             ? "EMBARCAÇÃO"
-            : place?.category === "berth"
-              ? "INFRAESTRUTURA PORTUÁRIA"
-              : feature
-                ? CATEGORY_LABELS[feature.properties.category]
-                : "LOCAL DO PORTO"}
+            : tag
+              ? tag.kind === "gateway"
+                ? "GATEWAY"
+                : `TAG ${LINK_LABEL[tag.link].toUpperCase()}`
+              : place?.category === "berth"
+                ? "INFRAESTRUTURA PORTUÁRIA"
+                : feature
+                  ? CATEGORY_LABELS[feature.properties.category]
+                  : "LOCAL DO PORTO"}
         </span>
         <button
           className="icon-button"
@@ -51,7 +117,142 @@ export function SelectionCard({
         </button>
       </div>
       <h2>{title}</h2>
-      {vessel ? (
+      {tag && tagState ? (
+        <>
+          <p className="source-note tag-card-subtitle">
+            ID: {tag.device_id}
+            {tagSpecs ? ` · ${tagSpecs}` : ""}
+          </p>
+          <span className="status-pill">
+            <span
+              className="tiny-dot"
+              style={{ backgroundColor: VISUAL_STATE_COLOR[tagState.state] }}
+            />
+            {VISUAL_STATE_LABEL[tagState.state]}
+          </span>
+          <div className="detail-grid">
+            <div>
+              <span>Atualizado</span>
+              <b>{formatRelativeAge(tag.recorded_at, tagNowMs)}</b>
+            </div>
+            <div>
+              <span>{isRanged(tag) ? "Raio CS" : "Coordenadas"}</span>
+              <b>
+                {isLocated(tag)
+                  ? `${tag.lat.toFixed(5)}, ${tag.lng.toFixed(5)}`
+                  : isRanged(tag)
+                    ? `${Math.round(tag.radius_m)} m`
+                    : tagCoords
+                      ? `${tagCoords[1].toFixed(5)}, ${tagCoords[0].toFixed(5)}`
+                      : "Sem posição"}
+              </b>
+            </div>
+            <div>
+              <span>HDOP / Satélites</span>
+              <b>
+                {tag.hdop != null || tag.sats != null
+                  ? `${tag.hdop != null ? tag.hdop.toFixed(1) : "—"} · ${tag.sats != null ? `${tag.sats} sat` : "—"}`
+                  : "—"}
+              </b>
+            </div>
+            <div>
+              <span>Bateria</span>
+              <b>{formatBattery(tag.battery_mv)}</b>
+            </div>
+            <div>
+              <span>Sinal</span>
+              <b>
+                {tag.rssi != null || tag.snr != null
+                  ? `${tag.rssi != null ? `${tag.rssi} dBm` : "—"} · ${tag.snr != null ? `${tag.snr} dB` : "—"}`
+                  : "—"}
+              </b>
+            </div>
+            <div>
+              <span>Gateway</span>
+              <b>{tag.reported_by_label ?? tag.reported_by ?? "—"}</b>
+            </div>
+          </div>
+          {(tag.metadata?.asset_type ||
+            tag.metadata?.sector ||
+            tag.metadata?.notes) && (
+            <div className="tag-meta-notes">
+              {(tag.metadata.asset_type || tag.metadata.sector) && (
+                <p className="source-note">
+                  {[tag.metadata.asset_type, tag.metadata.sector]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              )}
+              {tag.metadata.notes && (
+                <p className="detail-note">{tag.metadata.notes}</p>
+              )}
+            </div>
+          )}
+          {isTrailActive && (
+            <div className="tag-trail-status">
+              <p className="source-note">
+                Trilha ativa ({trailRange ?? "24h"}):{" "}
+                {trailPointsCount ?? 0} pontos
+                {playbackIndex != null && trailPointsCount
+                  ? ` · ponto ${playbackIndex + 1}/${trailPointsCount}`
+                  : ""}
+              </p>
+              {onChangeTrailRange && (
+                <div className="tag-range-inline">
+                  {(["1h", "6h", "24h", "7d", "all"] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      className={trailRange === r ? "active" : ""}
+                      onClick={() => onChangeTrailRange(r)}
+                    >
+                      {r === "all" ? "Tudo" : r}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <div className="tag-selection-actions">
+            {coordinates && (
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => onFocus(coordinates)}
+              >
+                <MapPin size={16} /> Focar no mapa <ArrowUpRight size={16} />
+              </button>
+            )}
+            <div className="tag-selection-links">
+              {onToggleTrail && (
+                <button
+                  type="button"
+                  className={`tag-action-btn ${isTrailActive ? "active" : ""}`}
+                  aria-pressed={isTrailActive}
+                  onClick={() => onToggleTrail(tag.device_id)}
+                >
+                  <Route size={14} /> Trilha
+                </button>
+              )}
+              {canManageTags && onConfigureTag && (
+                <button
+                  type="button"
+                  className="tag-action-btn"
+                  onClick={() => onConfigureTag(tag.device_id)}
+                >
+                  <SlidersHorizontal size={14} /> Configurar
+                </button>
+              )}
+              <a
+                className="text-button"
+                href={`/tags?device=${encodeURIComponent(tag.device_id)}`}
+              >
+                Histórico <ArrowUpRight size={14} />
+              </a>
+            </div>
+          </div>
+        </>
+      ) : vessel ? (
         <>
           <span className={`status-pill ${vessel.stale ? "warning" : ""}`}>
             <span className="tiny-dot" />
@@ -171,7 +372,7 @@ export function SelectionCard({
           )}
         </>
       )}
-      {coordinates && (
+      {!tag && coordinates && (
         <button className="primary-button" onClick={() => onFocus(coordinates)}>
           <MapPin size={16} /> Aproximar no mapa <ArrowUpRight size={16} />
         </button>

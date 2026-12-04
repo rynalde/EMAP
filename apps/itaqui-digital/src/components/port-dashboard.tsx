@@ -20,11 +20,15 @@ import {
   Menu,
   Minus,
   Navigation,
+  Pause,
+  Play,
   Plus,
   Radio,
   RefreshCw,
+  Route,
   Search,
   Ship,
+  Tag,
   Waves,
   X,
 } from "lucide-react";
@@ -36,6 +40,14 @@ import type {
   PortData,
   WeatherData,
 } from "@/lib/types";
+import {
+  displayTagName,
+  effectiveTagCoordinates,
+  LINK_LABEL,
+  type TagHistoryResponse,
+  type TagsResponse,
+  type TrailPoint,
+} from "@/lib/tags";
 import type { MapSelection } from "./port-map";
 import { CartographyPanel } from "./cartography-panel";
 import {
@@ -50,6 +62,7 @@ import { MarinePanel } from "./marine-panel";
 import type { MarineData } from "@/lib/marine";
 import { WeatherPanel } from "./weather-panel";
 import { VesselList } from "./vessel-list";
+import { TagList } from "./tag-list";
 import { SelectionCard } from "./selection-card";
 const PortMap = dynamic(() => import("./port-map"), {
   ssr: false,
@@ -65,17 +78,69 @@ const fetcher = async (url: string) => {
   if (!r.ok) throw Error("Não foi possível consultar os dados");
   return r.json();
 };
+type HttpError = Error & { status?: number };
+const tagFetcher = async (url: string) => {
+  const r = await fetch(url);
+  if (!r.ok) {
+    const err: HttpError = new Error(
+      r.status === 401
+        ? "Sessão expirada"
+        : "Não foi possível consultar o rastreamento",
+    );
+    err.status = r.status;
+    throw err;
+  }
+  return r.json();
+};
+type TrailRange = "1h" | "6h" | "24h" | "7d" | "all";
+function formatTrailDistance(meters: number): string {
+  if (!Number.isFinite(meters) || meters <= 0) return "0 m";
+  if (meters >= 1000) return `${(meters / 1000).toFixed(2).replace(".", ",")} km`;
+  return `${Math.round(meters)} m`;
+}
+function LayerRow({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <label className="layer-switch">
+      <span>{label}</span>
+      <input type="checkbox" checked={checked} onChange={onChange} />
+      <span className="switch-track" />
+    </label>
+  );
+}
 type Tab =
-  "overview" | "vessels" | "structures" | "weather" | "marine" | "sources";
+  | "overview"
+  | "vessels"
+  | "tags"
+  | "structures"
+  | "weather"
+  | "marine"
+  | "sources";
 const NAV = [
   { id: "overview", label: "Visão geral", icon: Compass },
   { id: "vessels", label: "Navios", icon: Ship },
+  { id: "tags", label: "Tags", icon: Tag },
   { id: "structures", label: "Infraestrutura", icon: Box },
   { id: "weather", label: "Clima", icon: CloudSun },
   { id: "marine", label: "Marés", icon: Waves },
   { id: "sources", label: "Fontes e dados", icon: Radio },
 ] as const;
-export function PortDashboard({ account }: { account?: React.ReactNode }) {
+export function PortDashboard({
+  account,
+  canManageTags = false,
+  isAdmin = false,
+}: {
+  account?: React.ReactNode;
+  canManageTags?: boolean;
+  isAdmin?: boolean;
+}) {
   const [tab, setTab] = useState<Tab>("overview"),
     [panelOpen, setPanelOpen] = useState(true),
     [query, setQuery] = useState(""),
@@ -90,12 +155,20 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
       vessels: true,
       berths: true,
       labels: true,
+      tags: true,
     }),
     [command, setCommand] = useState<MapCommand | null>(null),
     [selection, setSelection] = useState<MapSelection | null>(null),
     [ready, setReady] = useState(false),
     [time, setTime] = useState(""),
-    [help, setHelp] = useState(false);
+    [help, setHelp] = useState(false),
+    [tagNowMs, setTagNowMs] = useState<number>(() => Date.now()),
+    [showOfflineTags, setShowOfflineTags] = useState(true),
+    [editingTagId, setEditingTagId] = useState<string | null>(null),
+    [activeTrailId, setActiveTrailId] = useState<string | null>(null),
+    [trailRange, setTrailRange] = useState<TrailRange>("7d"),
+    [playbackIndex, setPlaybackIndex] = useState<number | null>(null),
+    [playing, setPlaying] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null),
     searchRef = useRef<HTMLInputElement>(null);
   const port = useSWR<PortData>("/api/port", fetcher, {
@@ -114,6 +187,17 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
     refreshInterval: (d) => (d?.configured ? 5000 : 60000),
     revalidateOnFocus: false,
   });
+  const tagsSWR = useSWR<TagsResponse>("/api/tags", tagFetcher, {
+    refreshInterval: 5000,
+    revalidateOnFocus: false,
+  });
+  const historySWR = useSWR<TagHistoryResponse>(
+    activeTrailId
+      ? `/api/tags/${encodeURIComponent(activeTrailId)}/history?range=${trailRange}&limit=1000`
+      : null,
+    tagFetcher,
+    { refreshInterval: 10000, revalidateOnFocus: false },
+  );
   const cartography = useSWR<CartographyData>(
     "/data/port-cartography.geojson?scope=itaqui",
     fetcher,
@@ -124,6 +208,43 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
     fetcher,
     { revalidateOnFocus: false },
   );
+  const tagsData = tagsSWR.data;
+  const tagsAuthExpired =
+    (tagsSWR.error as HttpError | undefined)?.status === 401 ||
+    (historySWR.error as HttpError | undefined)?.status === 401;
+  const tagsError =
+    tagsSWR.error && !tagsAuthExpired
+      ? (tagsSWR.error as Error).message
+      : undefined;
+  const tagsStale = Boolean(tagsSWR.error && tagsData);
+  const mapTags = useMemo(
+    () => [...(tagsData?.tags ?? []), ...(tagsData?.gateways ?? [])],
+    [tagsData?.tags, tagsData?.gateways],
+  );
+  const trail: TrailPoint[] = useMemo(
+    () => historySWR.data?.trail ?? [],
+    [historySWR.data?.trail],
+  );
+  const playbackPoint =
+    playbackIndex !== null && trail[playbackIndex] ? trail[playbackIndex] : null;
+  useEffect(() => {
+    const parsed = tagsData?.agora ? Date.parse(tagsData.agora) : Number.NaN;
+    setTagNowMs(Number.isFinite(parsed) ? parsed : Date.now());
+  }, [tagsData?.agora]);
+  useEffect(() => {
+    if (!playing || trail.length <= 1) return;
+    const id = setInterval(() => {
+      setPlaybackIndex((prev) => {
+        if (prev === null) return 0;
+        if (prev + 1 >= trail.length) {
+          setPlaying(false);
+          return trail.length - 1;
+        }
+        return prev + 1;
+      });
+    }, 450);
+    return () => clearInterval(id);
+  }, [playing, trail.length]);
   useEffect(() => {
     if (
       selection?.type === "cartography" &&
@@ -134,6 +255,14 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
     )
       setSelection(null);
   }, [cartography.data, selection]);
+  const liveSelection = useMemo<MapSelection | null>(() => {
+    if (!selection) return null;
+    if (selection.type !== "tag") return selection;
+    const fresh = mapTags.find(
+      (d) => d.device_id === selection.tag.device_id,
+    );
+    return fresh ? { type: "tag", tag: fresh } : selection;
+  }, [selection, mapTags]);
   const vessels = useMemo(
     () => [...(ais.data?.vessels || []), ...(port.data?.vessels || [])],
     [ais.data?.vessels, port.data?.vessels],
@@ -145,18 +274,38 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
       setCommand({ type, ...args, nonce: performance.now() }),
     [],
   );
+  const toggleTrail = useCallback((deviceId: string) => {
+    setPlaying(false);
+    setPlaybackIndex(null);
+    setActiveTrailId((prev) => (prev === deviceId ? null : deviceId));
+  }, []);
+  const changeTrailRange = useCallback((range: string) => {
+    if (
+      range === "1h" ||
+      range === "6h" ||
+      range === "24h" ||
+      range === "7d" ||
+      range === "all"
+    ) {
+      setPlaying(false);
+      setPlaybackIndex(null);
+      setTrailRange(range);
+    }
+  }, []);
   const select = useCallback(
     (s: MapSelection) => {
       setSelection(s);
       setSearchOpen(false);
       setQuery("");
       if (window.matchMedia("(max-width: 760px)").matches) setPanelOpen(false);
-      const c =
-        s.type === "vessel"
-          ? s.vessel.coordinates
-          : s.type === "place"
-            ? s.place.coordinates
-            : featureCenter(s.feature);
+      if (s.type === "tag") {
+        setLayers((previous) =>
+          previous.tags ? previous : { ...previous, tags: true },
+        );
+        const tagCoords = effectiveTagCoordinates(s.tag);
+        if (tagCoords) send("fly", { coordinates: tagCoords, zoom: 16.5 });
+        return;
+      }
       if (s.type === "cartography") {
         const key = (
           {
@@ -172,6 +321,8 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
         send("fly", { bounds: featureBounds(s.feature) });
         return;
       }
+      const c =
+        s.type === "vessel" ? s.vessel.coordinates : s.place.coordinates;
       if (c) send("fly", { coordinates: c });
     },
     [send],
@@ -220,7 +371,17 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
       })) ?? [],
     [cartography.data],
   );
+  const tagResults = useMemo(
+    () =>
+      mapTags.map((tag) => ({
+        label: displayTagName(tag),
+        sub: `${tag.kind === "gateway" ? "Gateway" : "Tag"} ${LINK_LABEL[tag.link]} · ${tag.device_id}${tag.metadata?.sector ? ` · ${tag.metadata.sector}` : ""}`,
+        selection: { type: "tag", tag } as MapSelection,
+      })),
+    [mapTags],
+  );
   const searchResults = [
+    ...tagResults,
     ...PLACES.map((place) => ({
       label: place.name,
       sub: place.category === "berth" ? "Berço de atracação" : "Infraestrutura",
@@ -374,6 +535,26 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
                 />
                 <section className="movement-section">
                   <div className="section-heading">
+                    <h2>Tags e ativos</h2>
+                    <button
+                      className="text-button"
+                      onClick={() => openTab("tags")}
+                    >
+                      Abrir Tags <ArrowUpRight size={15} />
+                    </button>
+                  </div>
+                  <div className="movement-summary">
+                    <span className="tiny-dot" />
+                    <span>
+                      {tagsSWR.isLoading
+                        ? "Consultando tags"
+                        : `${tagsData?.tags.length ?? 0} tags · ${tagsData?.gateways.length ?? 0} gateways`}
+                    </span>
+                    <span className="source-chip">PERIPLUS</span>
+                  </div>
+                </section>
+                <section className="movement-section">
+                  <div className="section-heading">
                     <h2>Movimento no porto</h2>
                     <button
                       className="text-button"
@@ -442,6 +623,46 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
                     </button>
                   </p>
                 )}
+              </>
+            )}
+            {tab === "tags" && (
+              <>
+                <div className="section-intro">
+                  <div className="eyebrow">RASTREAMENTO EM TEMPO REAL</div>
+                  <h1>Tags e ativos</h1>
+                  <p>
+                    Localização ao vivo de tags LoRa, BLE CS e celular na área
+                    do porto.
+                  </p>
+                </div>
+                <TagList
+                  tags={tagsData?.tags ?? []}
+                  gateways={tagsData?.gateways ?? []}
+                  nowMs={tagNowMs}
+                  demo={tagsData?.demo}
+                  error={tagsError}
+                  authExpired={tagsAuthExpired}
+                  activeTrailId={activeTrailId}
+                  canManage={canManageTags}
+                  isAdmin={isAdmin}
+                  showOffline={showOfflineTags}
+                  onToggleShowOffline={() =>
+                    setShowOfflineTags((prev) => !prev)
+                  }
+                  editingDeviceId={editingTagId}
+                  onEditDevice={setEditingTagId}
+                  onMutateTags={() => void tagsSWR.mutate()}
+                  onSelect={(tag) => select({ type: "tag", tag })}
+                  onFocus={(coords) => {
+                    setLayers((previous) =>
+                      previous.tags ? previous : { ...previous, tags: true },
+                    );
+                    send("fly", { coordinates: coords, zoom: 16.5 });
+                    if (window.matchMedia("(max-width: 760px)").matches)
+                      setPanelOpen(false);
+                  }}
+                  onToggleTrail={toggleTrail}
+                />
               </>
             )}
             {tab === "structures" && (
@@ -706,11 +927,12 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
                 weather.mutate();
                 marine.mutate();
                 ais.mutate();
+                tagsSWR.mutate();
               }}
             >
               <RefreshCw
                 size={14}
-                className={port.isValidating ? "spin" : ""}
+                className={port.isValidating || tagsSWR.isValidating ? "spin" : ""}
               />
             </button>
           </footer>
@@ -726,6 +948,12 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
             }
             basemap={basemap}
             vessels={vessels}
+            tags={mapTags}
+            tagNowMs={tagNowMs}
+            tagsStale={tagsStale}
+            showOfflineTags={showOfflineTags}
+            trail={trail}
+            playbackPoint={playbackPoint}
             command={command}
             onSelect={select}
             onReady={onReady}
@@ -745,8 +973,8 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
               <Search size={18} />
               <input
                 ref={searchRef}
-                aria-label="Buscar navio, edifício, via ou área"
-                placeholder="Buscar navio, edifício, via ou área"
+                aria-label="Buscar navio, tag, edifício, via ou área"
+                placeholder="Buscar navio, tag, edifício, via ou área"
                 value={query}
                 onFocus={() => setSearchOpen(true)}
                 onChange={(e) => {
@@ -793,6 +1021,26 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
               {ready ? "MAPA 2D" : "CARREGANDO"}
             </div>
           </div>
+          {(tagsAuthExpired || tagsError || tagsData?.demo) && (
+            <div
+              className={`map-tag-notice glass ${tagsAuthExpired || tagsError ? "error" : "demo"}`}
+              role={tagsAuthExpired || tagsError ? "alert" : "status"}
+            >
+              <Radio size={14} />
+              <span>
+                {tagsAuthExpired ? (
+                  <>
+                    Sessão expirada para tags.{" "}
+                    <a href="/login">Entrar</a>
+                  </>
+                ) : tagsError ? (
+                  "Rastreamento de tags indisponível."
+                ) : (
+                  "Demonstração: posição das tags deslocada."
+                )}
+              </span>
+            </div>
+          )}
           <div className="map-title">
             <span>
               BRASIL <span>/</span> MARANHÃO
@@ -846,12 +1094,151 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
               </button>
             </div>
           </div>
-          {selection && (
+          {liveSelection && (
             <SelectionCard
-              selection={selection}
+              selection={liveSelection}
               onClose={() => setSelection(null)}
-              onFocus={(c) => send("fly", { coordinates: c, zoom: 18.3 })}
+              onFocus={(c) =>
+                send("fly", {
+                  coordinates: c,
+                  zoom: liveSelection.type === "tag" ? 16.5 : 18.3,
+                })
+              }
+              tagNowMs={tagNowMs}
+              activeTrailId={activeTrailId}
+              trailRange={trailRange}
+              trailPointsCount={trail.length}
+              playbackIndex={playbackIndex}
+              onToggleTrail={toggleTrail}
+              onChangeTrailRange={changeTrailRange}
+              canManageTags={canManageTags}
+              onConfigureTag={(deviceId) => {
+                setEditingTagId(deviceId);
+                openTab("tags");
+              }}
             />
+          )}
+          {activeTrailId && (
+            <section
+              className="trail-bar glass"
+              aria-label="Reprodução de trilha histórica"
+            >
+              {(() => {
+                const trailDevice =
+                  mapTags.find((d) => d.device_id === activeTrailId) ??
+                  historySWR.data?.device;
+                const trailName = trailDevice
+                  ? displayTagName(trailDevice)
+                  : activeTrailId;
+                const shownPoint =
+                  playbackPoint ??
+                  (trail.length > 0 ? trail[trail.length - 1] : null);
+                const sliderValue =
+                  playbackIndex ?? Math.max(0, trail.length - 1);
+                return (
+                  <>
+                    <div className="trail-bar-top">
+                      <span className="trail-bar-title">
+                        <Route size={14} />
+                        <b>{trailName}</b>
+                        <small>
+                          {historySWR.isLoading
+                            ? "Carregando…"
+                            : `${trail.length} pts · ${formatTrailDistance(historySWR.data?.stats.distanceMeters ?? 0)}`}
+                        </small>
+                      </span>
+                      <div
+                        className="trail-bar-ranges"
+                        aria-label="Período da trilha"
+                      >
+                        {(["1h", "6h", "24h", "7d", "all"] as const).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            className={trailRange === r ? "active" : ""}
+                            onClick={() => changeTrailRange(r)}
+                          >
+                            {r === "all" ? "Tudo" : r}
+                          </button>
+                        ))}
+                      </div>
+                      <a
+                        className="text-button"
+                        href={`/tags?device=${encodeURIComponent(activeTrailId)}`}
+                      >
+                        Histórico <ArrowUpRight size={13} />
+                      </a>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label="Fechar trilha"
+                        onClick={() => {
+                          setActiveTrailId(null);
+                          setPlaying(false);
+                          setPlaybackIndex(null);
+                        }}
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                    <div className="trail-bar-controls">
+                      <button
+                        type="button"
+                        className="icon-button trail-play-btn"
+                        aria-label={
+                          playing ? "Pausar trilha" : "Reproduzir trilha"
+                        }
+                        disabled={trail.length <= 1}
+                        onClick={() => {
+                          if (playing) {
+                            setPlaying(false);
+                          } else {
+                            if (
+                              playbackIndex === null ||
+                              playbackIndex >= trail.length - 1
+                            ) {
+                              setPlaybackIndex(0);
+                            }
+                            setPlaying(true);
+                          }
+                        }}
+                      >
+                        {playing ? <Pause size={15} /> : <Play size={15} />}
+                      </button>
+                      <input
+                        type="range"
+                        aria-label="Linha do tempo da trilha"
+                        min={0}
+                        max={Math.max(0, trail.length - 1)}
+                        value={sliderValue}
+                        disabled={trail.length <= 1}
+                        onChange={(e) => {
+                          setPlaying(false);
+                          setPlaybackIndex(Number(e.target.value));
+                        }}
+                      />
+                      <span className="trail-bar-time">
+                        {shownPoint
+                          ? new Date(shownPoint.recorded_at).toLocaleString(
+                              "pt-BR",
+                              {
+                                timeZone: "America/Fortaleza",
+                                day: "2-digit",
+                                month: "2-digit",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                second: "2-digit",
+                              },
+                            )
+                          : historySWR.isLoading
+                            ? "—"
+                            : "Sem pontos"}
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
+            </section>
           )}
           {layersOpen && (
             <section className="layers-popover glass">
@@ -877,18 +1264,22 @@ export function PortDashboard({ account }: { account?: React.ReactNode }) {
                   ["labels", "Terminais e acessos"],
                 ] as const
               ).map(([key, label]) => (
-                <label key={key} className="layer-switch">
-                  <span>{label}</span>
-                  <input
-                    type="checkbox"
-                    checked={layers[key]}
-                    onChange={() =>
-                      setLayers((l) => ({ ...l, [key]: !l[key] }))
-                    }
-                  />
-                  <span className="switch-track" />
-                </label>
+                <LayerRow
+                  key={key}
+                  label={label}
+                  checked={layers[key]}
+                  onChange={() =>
+                    setLayers((l) => ({ ...l, [key]: !l[key] }))
+                  }
+                />
               ))}
+              <LayerRow
+                label="Tags (ativos)"
+                checked={layers.tags}
+                onChange={() =>
+                  setLayers((l) => ({ ...l, tags: !l.tags }))
+                }
+              />
             </section>
           )}
           <div className="map-bottom">

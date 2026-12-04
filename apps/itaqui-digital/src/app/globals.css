@@ -2583,6 +2583,29 @@ a.auth-submit {
 .auth-secondary:hover {
   background: color-mix(in srgb, var(--muted) 12%, transparent);
 }
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.auth-google {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
 .account-role {
   margin-left: 6px;
   font-size: 11px;
@@ -2844,5 +2867,474 @@ textarea:focus-visible,
   }
   .admin-search {
     max-width: none;
+  }
+}
+
+/* ---------- Tags no mapa (2D / 3D) e reprodução de trilha ---------- */
+.tag-marker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--foreground);
+  background: var(--glass);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 999px;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--background) 45%, transparent);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tag-marker:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  z-index: 3;
+}
+.tag-marker[data-state="stale_fix"] {
+  border-color: color-mix(in srgb, #fbbf24 55%, transparent);
+}
+.tag-marker[data-state="failed"] {
+  border-color: color-mix(in srgb, #f87171 65%, transparent);
+}
+.tag-marker[data-state="offline"] {
+  opacity: 0.65;
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.tag-marker-dot,
+.tag-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.tag-playback-marker {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2.5px solid var(--background);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 32%, transparent),
+    0 4px 12px rgb(0 0 0 / 0.4);
+  pointer-events: none;
+}
+
+.port3d-label.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.p3d-small-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.p3d-tags-drawer button:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.map-tag-notice {
+  position: absolute;
+  top: 78px;
+  right: 26px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--foreground);
+}
+.map-tag-notice.error {
+  border-color: color-mix(in srgb, #f87171 65%, transparent);
+}
+.map-tag-notice.demo {
+  border-color: color-mix(in srgb, #fbbf24 55%, transparent);
+  color: #fde68a;
+}
+.map-tag-notice a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Barra flutuante de trilha histórica no mapa 2D */
+.trail-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 108px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 54px));
+  z-index: 5;
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.trail-bar-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.trail-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  min-width: 0;
+  margin-right: auto;
+}
+.trail-bar-title b {
+  font-weight: 600;
+}
+.trail-bar-title small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.trail-bar-ranges,
+.tag-range-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.trail-bar-ranges button,
+.tag-range-inline button {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.trail-bar-ranges button.active,
+.tag-range-inline button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--background);
+  font-weight: 600;
+}
+.trail-bar-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.trail-play-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.trail-bar-controls input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.trail-bar-time {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Painel lateral de Tags e cartão de seleção */
+.tag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tag-manage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.tag-banner {
+  margin-bottom: 0;
+}
+.tag-banner-auth {
+  border-color: color-mix(in srgb, #f87171 55%, transparent);
+}
+.tag-banner-error {
+  border-color: color-mix(in srgb, #fbbf24 55%, transparent);
+}
+.tag-banner-demo {
+  border-color: color-mix(in srgb, #fbbf24 45%, transparent);
+}
+.tag-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  border: 1px solid var(--border);
+}
+.tag-search {
+  margin-bottom: 0;
+}
+.tag-filter-pills {
+  margin-bottom: 0;
+}
+.tag-cards,
+.tag-gateways {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  border: 1px solid var(--border);
+}
+.tag-card-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+  color: var(--foreground);
+}
+.tag-card-main .tag-dot {
+  margin-top: 5px;
+}
+.tag-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tag-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+.tag-action-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tag-action-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--background);
+  font-weight: 600;
+}
+.tag-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.tag-card-subtitle {
+  margin-top: 2px;
+  margin-bottom: 10px;
+}
+.tag-meta-notes {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tag-trail-status {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tag-selection-actions {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tag-selection-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tag-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.tag-offline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tag-offline-toggle input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+.tag-key-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  border: 1px solid var(--accent);
+  font-size: 11px;
+}
+.tag-key-banner b {
+  color: var(--accent);
+  font-size: 12px;
+}
+.tag-key-banner p {
+  color: var(--foreground);
+  line-height: 1.4;
+}
+.tag-key-banner code {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  font-family: monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+.tag-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--background) 78%, var(--surface));
+  border: 1px solid var(--border);
+}
+.tag-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.tag-inline-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.tag-inline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--muted);
+  min-width: 0;
+}
+.tag-inline-full {
+  grid-column: 1 / -1;
+}
+.tag-inline-field input,
+.tag-inline-field select {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.tag-inline-status {
+  font-size: 11px;
+  color: var(--accent);
+  margin-top: 4px;
+}
+.tag-inline-status.error {
+  color: #f3a59c;
+}
+.tag-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.tag-inline-actions .primary-button {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 11px;
+  margin-top: 0;
+}
+.tag-inline-extra-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.tag-danger-btn {
+  color: #f3a59c;
+  border-color: color-mix(in srgb, #f87171 45%, transparent);
+}
+.tag-danger-btn:hover:not(:disabled) {
+  color: #fecaca;
+  border-color: #f87171;
+}
+
+@media (max-width: 760px) {
+  .map-tag-notice {
+    top: 72px;
+    right: 14px;
+    max-width: calc(100% - 28px);
+  }
+  .trail-bar {
+    bottom: 96px;
+    width: calc(100% - 24px);
   }
 }
